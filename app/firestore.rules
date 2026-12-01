@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// LearnFlow AI Firestore Security Rules — default deny.
+//
+// All private data lives under users/{uid}. Every rule requires the
+// requesting authenticated user to own the document path. There is no
+// allow-all rule anywhere in this file; unmatched paths fall through to
+// the implicit deny.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Top-level user profile document.
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+
+      // Study and planning preferences (singleton document 'main').
+      match /preferences/{docId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Courses owned by the user.
+      match /courses/{courseId} {
+        allow read, write: if isOwner(uid);
+
+        match /modules/{moduleId} {
+          allow read, write: if isOwner(uid);
+        }
+
+        match /tasks/{taskId} {
+          allow read, write: if isOwner(uid);
+        }
+      }
+
+      // Recurring weekly availability windows.
+      match /availability/{availabilityId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Planned study blocks (draft and confirmed).
+      match /studyBlocks/{blockId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Pomodoro focus-session history.
+      match /focusSessions/{sessionId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // P1 revision memos (reserved; same isolation).
+      match /memos/{memoId} {
+        allow read, write: if isOwner(uid);
+      }
+    }
+
+    // Everything not matched above is denied by default.
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+  }
+}

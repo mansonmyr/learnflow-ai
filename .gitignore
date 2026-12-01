@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Firebase local artifacts
+firestore-debug.log
+firebase-debug.log
+ui-debug.log
+*.log
+
+# Node / build (mirrors app/.gitignore)
+node_modules/
+dist/
+
+# Environment files with real values — never commit
+app/.env
+app/.env.*
+!app/.env.example
