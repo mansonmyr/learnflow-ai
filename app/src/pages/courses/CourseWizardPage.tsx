@@ -875,7 +875,7 @@ function UrlImportStage({
   );
 }
 
-/** Reader success panel: extracted metadata preview + onward actions. */
+/** Reader success panel: structured metadata preview + onward actions. */
 function ReaderResultPanel({
   result,
   onUrlSaved,
@@ -897,6 +897,26 @@ function ReaderResultPanel({
     retrieved_metadata: 'Course page read — title and description extracted',
   };
 
+  const PROV_LABELS: Record<string, string> = {
+    confirmed_api: 'From official API',
+    permitted_public_metadata: 'From public page',
+    user_entered: 'You entered',
+    unverified: 'Unverified',
+  };
+
+  const prov = metadata.provenance;
+  const badge = (p: string) => (
+    <span className="chip chip-provenance" title="Where this field came from">
+      {PROV_LABELS[p] ?? p}
+    </span>
+  );
+
+  const structuredMaterial = [
+    ...metadata.modules.map((m) => `Module: ${m}`),
+    ...metadata.lessons.map((l) => `Lesson: ${l}`),
+    ...metadata.learningObjectives.map((o) => `Objective: ${o}`),
+  ];
+
   return (
     <div className="source-panel">
       <div className="state state-notice" role="status">
@@ -905,28 +925,21 @@ function ReaderResultPanel({
         <p className="muted">
           Source: {metadata.url}
           {metadata.provider ? ` · ${metadata.provider}` : ''}
+          {metadata.retrievalMethod === 'official_api' ? ' · via official API' : ''}
+          {metadata.retrievedAt ? ` · retrieved ${new Date(metadata.retrievedAt).toLocaleString()}` : ''}
         </p>
+        {!metadata.aiProcessingPermitted && (
+          <p className="form-notice" role="note">
+            The retrieved metadata can be saved, but AI structuring requires you to
+            confirm you are authorised to process this course's content.
+          </p>
+        )}
       </div>
 
-      {metadata.headings.length > 0 && (
-        <div className="field">
-          <label>Headings found on the page {result.syllabusFound ? '(looks like a syllabus outline)' : '(no syllabus vocabulary detected)'}</label>
-          <ul className="task-view-list">
-            {metadata.headings.slice(0, 10).map((h) => (
-              <li key={h}><span className="task-view-title">{h}</span></li>
-            ))}
-          </ul>
-          {!result.syllabusFound && (
-            <p className="muted">
-              A marketing page does not equal a syllabus — add the module
-              outline yourself below if these headings are not the real structure.
-            </p>
-          )}
-        </div>
-      )}
-
       <div className="field">
-        <label htmlFor="reader-title">Course title</label>
+        <label htmlFor="reader-title">
+          Course title {badge(prov.title)}
+        </label>
         <input
           id="reader-title"
           type="text"
@@ -935,8 +948,11 @@ function ReaderResultPanel({
           readOnly={!editable}
         />
       </div>
+
       <div className="field">
-        <label htmlFor="reader-desc">Description</label>
+        <label htmlFor="reader-desc">
+          Description {badge(prov.description)}
+        </label>
         <textarea
           id="reader-desc"
           rows={4}
@@ -946,9 +962,56 @@ function ReaderResultPanel({
         />
       </div>
 
+      {(metadata.institution || metadata.instructors.length > 0 || metadata.durationMinutes !== null) && (
+        <dl className="detail-list">
+          {metadata.institution && (
+            <div>
+              <dt>Institution {badge(prov.institution)}</dt>
+              <dd>{metadata.institution}</dd>
+            </div>
+          )}
+          {metadata.instructors.length > 0 && (
+            <div>
+              <dt>Instructors {badge(prov.instructors)}</dt>
+              <dd>{metadata.instructors.join(', ')}</dd>
+            </div>
+          )}
+          {metadata.durationMinutes !== null && (
+            <div>
+              <dt>Duration {badge(prov.durationMinutes)}</dt>
+              <dd>{Math.round(metadata.durationMinutes / 60)} hours</dd>
+            </div>
+          )}
+        </dl>
+      )}
+
+      {(metadata.modules.length > 0 || metadata.lessons.length > 0) && (
+        <div className="field">
+          <label>
+            Course outline {result.syllabusFound ? '' : '(no syllabus vocabulary detected)'}
+          </label>
+          <ul className="task-view-list">
+            {metadata.modules.map((m) => (
+              <li key={`m-${m}`}><span className="task-view-title">{m}</span> {badge(prov.modules)}</li>
+            ))}
+            {metadata.lessons.map((l) => (
+              <li key={`l-${l}`}><span className="task-view-title">{l}</span> {badge(prov.lessons)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="wizard-inline-actions">
         {!editable && (
-          <button type="button" className="btn btn-secondary" onClick={() => { setEditable(true); setEditedTitle(metadata.title ?? ''); setEditedDescription(metadata.description ?? ''); }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              setEditable(true);
+              setEditedTitle(metadata.title ?? '');
+              setEditedDescription(metadata.description ?? '');
+            }}
+          >
             Edit extracted information
           </button>
         )}
@@ -957,18 +1020,26 @@ function ReaderResultPanel({
             Done editing
           </button>
         )}
+        <a
+          href={metadata.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="btn btn-secondary"
+        >
+          Open Course Page ↗
+        </a>
         <button
           type="button"
           className="btn btn-primary"
+          disabled={structuredMaterial.length === 0}
           onClick={() => {
-            // Hand the edited metadata (+ headings as syllabus material) to
-            // the standard AI structuring flow, preserving the URL/provider.
-            const syllabusMaterial = metadata.headings.length > 0
-              ? `${editedTitle}\n\n${editedDescription}\n\nSections:\n${metadata.headings.map((h) => `- ${h}`).join('\n')}`
-              : `${editedTitle}\n\n${editedDescription}`;
+            // Pass the reviewed structured material to the standard AI
+            // structuring flow. The AI-permission notice above plus the
+            // consent checkbox in the AI panel are the explicit gates.
+            const material = `${editedTitle}\n\n${editedDescription}\n\n${structuredMaterial.join('\n')}`;
             onUrlSaved(metadata.url);
-            setPasteText(syllabusMaterial);
-            onPasteContinue(syllabusMaterial);
+            setPasteText(material);
+            onPasteContinue(material);
           }}
         >
           Structure with AI from this content →

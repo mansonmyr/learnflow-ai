@@ -110,15 +110,25 @@ export type ReaderResponse = {
   message: string;
   httpStatus?: number;
   url?: string;
+  /** Structured course metadata (per-field provenance preserved). */
   content?: {
-    title: string | null;
-    description: string | null;
+    title: { value: string | null; provenance: string };
+    description: { value: string | null; provenance: string };
+    instructors: { value: string[]; provenance: string };
+    institution: { value: string | null; provenance: string };
+    language: { value: string | null; provenance: string };
+    durationMinutes: { value: number | null; provenance: string };
+    learningObjectives: { value: string[]; provenance: string };
+    modules: { value: string[]; provenance: string };
+    lessons: { value: string[]; provenance: string };
     provider: string | null;
     hasStructuredData: boolean;
-    headings: string[];
     syllabusFound: boolean;
     url: string;
-    language: string | null;
+    retrievalMethod: string;
+    retrievedAt: string | null;
+    aiProcessingPermitted: boolean;
+    dataUsePermission: string;
   };
 };
 
@@ -583,12 +593,10 @@ function checkRateLimit(uid: string): boolean {
 
 // ---------------------------------------------------------------- adapters
 
-/** Convert UnifiedCourseMetadata into a ReaderResponse for the frontend. */
-function unifiedToResponse(
-  meta: UnifiedCourseMetadata,
-): ReaderResponse {
+/** Convert UnifiedCourseMetadata into a ReaderResponse, preserving structure. */
+function unifiedToResponse(meta: UnifiedCourseMetadata): ReaderResponse {
   const syllabusFound =
-    meta.moduleTitles.length + meta.lessonTitles.length + meta.learningObjectives.length > 0;
+    meta.modules.value.length + meta.lessons.value.length + meta.learningObjectives.value.length > 0;
 
   const message = syllabusFound
     ? 'Course page retrieved. Course information is ready for review.'
@@ -602,26 +610,23 @@ function unifiedToResponse(
     content: {
       title: meta.title,
       description: meta.description,
-      provider: meta.sourceProvider ?? meta.institution,
+      instructors: meta.instructors,
+      institution: meta.institution,
+      language: meta.language,
+      durationMinutes: meta.durationMinutes,
+      learningObjectives: meta.learningObjectives,
+      modules: meta.modules,
+      lessons: meta.lessons,
+      provider: meta.sourceProvider,
       hasStructuredData: meta.retrievalMethod === 'official_api',
-      headings: [...meta.moduleTitles, ...meta.lessonTitles, ...meta.learningObjectives],
       syllabusFound,
       url: meta.sourceUrl,
-      language: meta.language,
+      retrievalMethod: meta.retrievalMethod,
+      retrievedAt: meta.retrievedAt,
+      aiProcessingPermitted: meta.aiProcessingPermitted,
+      dataUsePermission: meta.dataUsePermission,
     },
   };
-}
-
-/** Resolve a Microsoft Learn slug to its catalog uid, then fetch via the API. */
-async function fetchMicrosoftLearnBySlug(slug: string): Promise<UnifiedCourseMetadata> {
-  const { resolveMicrosoftLearnUid, PROVIDER_ADAPTERS } =
-    await import('../../app/src/domain/providerConnectors');
-  const adapter = PROVIDER_ADAPTERS.find((a) => a.id === 'microsoft_learn');
-  if (!adapter?.fetchViaApi) throw new Error('Microsoft Learn adapter unavailable');
-
-  const uid = await resolveMicrosoftLearnUid(slug);
-  if (!uid) throw new Error('No matching Microsoft Learn content found for that link.');
-  return adapter.fetchViaApi(uid);
 }
 
 // ---------------------------------------------------------------- handler
@@ -683,21 +688,41 @@ export default async function handler(request: Request): Promise<Response> {
   // beats scraping whenever the provider offers a verified public API.
   const adapter = adapterFor(url.hostname);
   if (adapter.fetchViaApi) {
-    const courseId = adapter.parseCourseId(url);
+    const courseId = adapter.parseCourseId(url) ?? '';
     try {
-      // For Microsoft Learn the URL slug is not the catalog uid; resolve it.
-      const apiMeta =
-        adapter.id === 'microsoft_learn'
-          ? await fetchMicrosoftLearnBySlug(courseId ?? '')
-          : await adapter.fetchViaApi(courseId ?? '');
+      const apiMeta = await adapter.fetchViaApi(url, courseId);
       return json(unifiedToResponse(apiMeta));
     } catch (apiError) {
-      // API failure falls through to page reading (a permitted method for
-      // this provider) rather than dead-ending.
-      console.error(
-        '[read-course-page] API adapter failed:',
-        apiError instanceof Error ? apiError.message : apiError,
-      );
+      const reason = apiError instanceof Error ? apiError.message : String(apiError);
+      // Credential/config problems are reported clearly — NOT as network
+      // failures, and never triggering an unauthorised fallback.
+      if (reason === 'MSLEARN_CREDENTIALS_MISSING' || reason === 'MSLEARN_AUTH_FAILED') {
+        return json({
+          ok: false,
+          outcome: 'invalid_request',
+          message:
+            'The Microsoft Learn integration is not configured on this deployment (missing or invalid Microsoft Entra credentials). Your link is saved — you can continue with manual entry.',
+        });
+      }
+      if (reason === 'COURSERA_NOT_FOUND') {
+        return json({
+          ok: false,
+          outcome: 'not_found',
+          message: 'No Coursera course matched that link. Check the URL, or enter the course manually.',
+        });
+      }
+      // Other API failures fall through to page reading ONLY when the
+      // adapter permits it (page_reader allowed and not manual_import_only).
+      const allowsPageFallback = adapter.capabilities.publicPageReader === 'public_page_reader_allowed';
+      if (!allowsPageFallback) {
+        return json({
+          ok: false,
+          outcome: 'policy_restricted',
+          message:
+            'The authorised API route for this provider failed. Your link is saved — continue with course information you are authorised to provide.',
+        });
+      }
+      console.error('[read-course-page] API adapter failed:', reason);
     }
   }
 
@@ -746,14 +771,33 @@ export default async function handler(request: Request): Promise<Response> {
       : 'Course information was retrieved, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.',
     url: fetchResult.finalUrl,
     content: {
-      title: extracted.title,
-      description: extracted.description,
+      title: { value: extracted.title, provenance: 'permitted_public_metadata' },
+      description: { value: extracted.description, provenance: 'permitted_public_metadata' },
+      instructors: { value: [], provenance: 'unverified' },
+      institution: { value: extracted.provider, provenance: 'permitted_public_metadata' },
+      language: { value: extracted.language, provenance: 'permitted_public_metadata' },
+      durationMinutes: { value: null, provenance: 'unverified' },
+      learningObjectives: { value: [], provenance: 'unverified' },
+      modules: {
+        value: syllabusFound ? extracted.headings.filter((h) => COURSE_SYLLABUS_MARKERS.test(h)) : [],
+        provenance: 'permitted_public_metadata',
+      },
+      lessons: {
+        value: syllabusFound
+          ? extracted.headings.filter((h) => !COURSE_SYLLABUS_MARKERS.test(h))
+          : [],
+        provenance: 'permitted_public_metadata',
+      },
       provider: extracted.provider,
       hasStructuredData: extracted.hasStructuredData,
-      headings: extracted.headings,
       syllabusFound,
       url: fetchResult.finalUrl,
-      language: extracted.language,
+      retrievalMethod: 'public_page_reader',
+      retrievedAt: new Date().toISOString(),
+      // Public page extraction is not automatically authorised for AI
+      // structuring; the user must confirm their right to process it.
+      aiProcessingPermitted: false,
+      dataUsePermission: 'permitted_public_metadata',
     },
   };
 

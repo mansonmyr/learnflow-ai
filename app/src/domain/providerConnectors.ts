@@ -3,11 +3,14 @@
  * architecture.
  *
  * Capability states are per retrieval method, never a single "prohibited"
- * flag: a provider can prohibit page scraping while offering an official
- * API, or allow public metadata but not AI processing, etc.
+ * flag. Per-field provenance is attached to every metadata field: API
+ * access permission is distinct from permission to process data for AI
+ * structuring.
  *
- * Data provenance is explicit: every field records whether it came from a
- * confirmed API, permitted public metadata, or is unverified/user-entered.
+ * Verified API integrations (checked against live endpoints on 1 Dec 2026):
+ *  - Microsoft Learn Platform API v1 (Entra ID app-only) — credentials required
+ *  - Coursera Catalog API (api.coursera.org) — responds publicly; data use
+ *    remains governed by the Developer Program Agreement pending approval
  */
 
 export type ProviderId =
@@ -18,26 +21,20 @@ export type ProviderId =
   | 'microsoft_learn'
   | 'unknown';
 
-/**
- * Capability states per retrieval method (PART C requirement).
- */
 export type ProviderCapability =
-  | 'official_api_available' // verified public/authorised API, integrated
-  | 'approval_required' // API exists but needs partner approval not held
-  | 'credentials_required' // API needs credentials the app doesn't have
-  | 'public_metadata_allowed' // permitted public metadata usable today
-  | 'public_page_reader_allowed' // server-side page reading permitted
-  | 'manual_import_only' // no authorised retrieval; user supplies content
+  | 'official_api_available'
+  | 'approval_required'
+  | 'credentials_required'
+  | 'public_metadata_allowed'
+  | 'public_page_reader_allowed'
+  | 'page_reader_requires_review'
+  | 'manual_import_only'
   | 'unsupported';
 
 export type DataUsePermission =
-  /** Confirmed via an official authorised API. */
   | 'confirmed_api'
-  /** Publicly published metadata whose use is permitted. */
   | 'permitted_public_metadata'
-  /** The user typed/pasted it themselves. */
   | 'user_entered'
-  /** Extracted from a page without explicit authorisation to reuse. */
   | 'unverified';
 
 export type RetrievalMethod =
@@ -47,129 +44,96 @@ export type RetrievalMethod =
   | 'none';
 
 /**
- * Unified metadata (PART D). Field provenance is carried alongside every
- * value; completeness flags are derived.
+ * Per-field provenance: attached to every metadata value so the UI (and the
+ * AI-structuring gate) can tell what came from an authorised API, what is
+ * permitted public metadata, what the user entered, and what is unverified.
  */
+export type Provenance = DataUsePermission;
+
+/** A single metadata field with its provenance. */
+export type ProvenancedValue<T> = { value: T; provenance: Provenance };
+
+/** Unified provider-independent course metadata (structured, not flattened). */
 export type UnifiedCourseMetadata = {
-  title: string | null;
-  description: string | null;
-  instructorNames: string[];
-  institution: string | null;
-  language: string | null;
-  /** Human-readable duration where the provider states one. */
-  durationText: string | null;
-  durationMinutes: number | null;
-  learningObjectives: string[];
-  moduleTitles: string[];
-  lessonTitles: string[];
-  topicDescriptions: string[];
+  title: ProvenancedValue<string | null>;
+  description: ProvenancedValue<string | null>;
+  instructors: ProvenancedValue<string[]>;
+  institution: ProvenancedValue<string | null>;
+  language: ProvenancedValue<string | null>;
+  durationMinutes: ProvenancedValue<number | null>;
+  learningObjectives: ProvenancedValue<string[]>;
+  modules: ProvenancedValue<string[]>;
+  lessons: ProvenancedValue<string[]>;
   sourceUrl: string;
   sourceProvider: string | null;
   retrievalMethod: RetrievalMethod;
   retrievedAt: string | null; // ISO timestamp
+  /** Whether the source's terms permit AI structuring of this content. */
+  aiProcessingPermitted: boolean;
+  /** Top-level permission summary (fields may differ individually). */
   dataUsePermission: DataUsePermission;
 };
 
-/** Per-field provenance for the UI and AI-structuring decisions. */
-export type MetadataFieldProvenance = Record<
-  keyof Omit<UnifiedCourseMetadata, 'retrievedAt' | 'dataUsePermission' | 'retrievalMethod' | 'sourceUrl' | 'sourceProvider'>,
-  DataUsePermission
->;
-
 export function emptyUnifiedMetadata(url: string): UnifiedCourseMetadata {
   return {
-    title: null,
-    description: null,
-    instructorNames: [],
-    institution: null,
-    language: null,
-    durationText: null,
-    durationMinutes: null,
-    learningObjectives: [],
-    moduleTitles: [],
-    lessonTitles: [],
-    topicDescriptions: [],
+    title: { value: null, provenance: 'unverified' },
+    description: { value: null, provenance: 'unverified' },
+    instructors: { value: [], provenance: 'unverified' },
+    institution: { value: null, provenance: 'unverified' },
+    language: { value: null, provenance: 'unverified' },
+    durationMinutes: { value: null, provenance: 'unverified' },
+    learningObjectives: { value: [], provenance: 'unverified' },
+    modules: { value: [], provenance: 'unverified' },
+    lessons: { value: [], provenance: 'unverified' },
     sourceUrl: url,
     sourceProvider: null,
     retrievalMethod: 'none',
     retrievedAt: null,
+    aiProcessingPermitted: false,
     dataUsePermission: 'unverified',
   };
 }
 
-/** Derived completeness measures (spec requirement). */
 export function metadataCompleteness(meta: UnifiedCourseMetadata): {
-  metadataComplete: number; // 0–100
-  syllabusComplete: number; // 0–100
+  metadataComplete: number;
+  syllabusComplete: number;
 } {
   const metaFields = [
-    meta.title,
-    meta.description,
-    meta.institution ?? meta.sourceProvider,
-    meta.language,
-    meta.durationText ?? (meta.durationMinutes !== null ? String(meta.durationMinutes) : null),
+    meta.title.value,
+    meta.description.value,
+    meta.institution.value ?? meta.sourceProvider,
+    meta.language.value,
+    meta.durationMinutes.value,
   ];
   const filled = metaFields.filter((v) => v !== null && v !== '').length;
   const metadataComplete = Math.round((filled / metaFields.length) * 100);
 
-  const syllabusItems = meta.moduleTitles.length + meta.lessonTitles.length + meta.learningObjectives.length;
-  // 3+ distinct items = a substantive outline; cap at 100.
+  const syllabusItems =
+    meta.modules.value.length + meta.lessons.value.length + meta.learningObjectives.value.length;
   const syllabusComplete = Math.min(100, Math.round((syllabusItems / 6) * 100));
   return { metadataComplete, syllabusComplete };
 }
 
 // ---------------------------------------------------------------- adapters
 
-/**
- * CourseProviderAdapter (PART C). Each provider implements this interface;
- * the registry selects an adapter by hostname. Adapters only implement
- * retrieval methods they are authorised to use.
- */
 export type CourseProviderAdapter = {
-  /** Stable provider identifier. */
   id: ProviderId;
-  /** Human-readable label. */
   label: string;
-  /** Hostnames this adapter handles (suffix match). */
   domains: string[];
-  /** URL parsing: extract the provider's course identifier, if possible. */
   parseCourseId: (url: URL) => string | null;
-  /** Capability matrix per retrieval method. */
   capabilities: {
     officialApi: ProviderCapability;
     publicPageReader: ProviderCapability;
   };
-  /** Official API documentation link(s), for the capability matrix. */
   apiDocsUrl: string | null;
-  /** Approval/credentials required to enable the API integration. */
   apiRequirements: string | null;
-  /** What metadata the authorised method provides, when known. */
   availableFields: string[] | null;
-  /** Documented data-use / AI-processing restrictions. */
   dataUseRestrictions: string | null;
   /**
-   * Official-API retrieval implementation. Present only when the API is
-   * verified public/authorised AND integrated (e.g. Microsoft Learn).
+   * Server-side authorised retrieval. Present only when the route is
+   * verified against current official documentation / live endpoints.
    */
-  fetchViaApi?: (courseId: string) => Promise<UnifiedCourseMetadata>;
-};
-
-// ---------------------------------------------------------------- registry
-
-const GENERIC_ADAPTER: CourseProviderAdapter = {
-  id: 'unknown',
-  label: 'Generic public page',
-  domains: [],
-  parseCourseId: () => null,
-  capabilities: {
-    officialApi: 'unsupported',
-    publicPageReader: 'public_page_reader_allowed',
-  },
-  apiDocsUrl: null,
-  apiRequirements: null,
-  availableFields: null,
-  dataUseRestrictions:
-    'Publicly accessible page content only; the page owner has not explicitly authorised automated reuse. Metadata is extracted for personal study planning and never republished.',
+  fetchViaApi?: (url: URL, courseId: string) => Promise<UnifiedCourseMetadata>;
 };
 
 function findAdapter(hostname: string): CourseProviderAdapter | null {
@@ -183,208 +147,422 @@ function findAdapter(hostname: string): CourseProviderAdapter | null {
 }
 
 export function adapterFor(hostname: string): CourseProviderAdapter {
-  return findAdapter(hostname.toLowerCase()) ?? GENERIC_ADAPTER;
+  return findAdapter(hostname) ?? GENERIC_ADAPTER;
 }
 
 // ------------------------------------------------------ Microsoft Learn
 
 /**
- * Microsoft Learn Catalog API — verified PUBLIC (no authentication):
- * GET https://learn.microsoft.com/api/catalog/?uid=<uid>
- * Returns title, summary, duration_in_minutes, levels, roles, units and
- * more for modules/learning paths/courses. Verified live (HTTP 200 with
- * full metadata, 3508 modules listed without filters).
+ * Microsoft Learn Platform API v1 (2023-11-01-preview).
+ * Docs: /training/support/integrations-learn-platform-api-catalog
+ * Auth: Microsoft Entra ID, app-only, scope https://learn.microsoft.com/.default
+ * Direct endpoints: /courses/{id}, /modules/{id}, /units/{id},
+ * /learning-paths/{id}. Server-side only — the Entra client secret never
+ * reaches the browser.
+ *
+ * Env vars required (Netlify, never in Git):
+ *  - MSLEARN_TENANT_ID, MSLEARN_CLIENT_ID, MSLEARN_CLIENT_SECRET
+ * App registration: app-only access with the Learn scope granted.
  */
-async function fetchMicrosoftLearn(courseId: string): Promise<UnifiedCourseMetadata> {
-  // The uid-filtered response omits the units array for modules, so fetch the
-  // full catalog and match by uid (the full listing includes units).
-  const response = await fetch(
-    `https://learn.microsoft.com/api/catalog/?locale=en-us`,
-    { headers: { Accept: 'application/json' } },
-  );
+const LEARN_API_BASE = 'https://learn.microsoft.com/api/v1';
+const LEARN_API_VERSION = '2023-11-01-preview';
+const LEARN_TOKEN_SCOPE = 'https://learn.microsoft.com/.default';
+const LEARN_TOKEN_URL = 'https://login.microsoftonline.com';
+
+let learnTokenCache: { token: string; expiresAt: number } | null = null;
+
+/** Server-side env access (undefined in the browser — API calls are
+ *  function-side only). */
+function serverEnv(name: string): string | undefined {
+  const proc = (globalThis as Record<string, unknown>).process as
+    | { env?: Record<string, string | undefined> }
+    | undefined;
+  return proc?.env?.[name];
+}
+
+/** Get (and cache until expiry) an app-only Entra access token. */
+async function getLearnAccessToken(): Promise<string> {
+  const tenantId = serverEnv('MSLEARN_TENANT_ID');
+  const clientId = serverEnv('MSLEARN_CLIENT_ID');
+  const clientSecret = serverEnv('MSLEARN_CLIENT_SECRET');
+  if (!tenantId || !clientId || !clientSecret) {
+    throw new Error('MSLEARN_CREDENTIALS_MISSING');
+  }
+  if (learnTokenCache && Date.now() < learnTokenCache.expiresAt - 60_000) {
+    return learnTokenCache.token;
+  }
+  const response = await fetch(`${LEARN_TOKEN_URL}/${tenantId}/oauth2/v2.0/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: LEARN_TOKEN_SCOPE,
+    }),
+  });
   if (!response.ok) {
-    throw new Error(`Learn Catalog API returned HTTP ${response.status}`);
+    throw new Error('MSLEARN_AUTH_FAILED');
   }
-  const catalog = (await response.json()) as {
-    modules?: Record<string, unknown>[];
-    learningPaths?: Record<string, unknown>[];
-    courses?: Record<string, unknown>[];
+  const data = (await response.json()) as { access_token: string; expires_in: number };
+  learnTokenCache = {
+    token: data.access_token,
+    expiresAt: Date.now() + data.expires_in * 1000,
   };
+  return data.access_token;
+}
 
-  const pools = [catalog.modules ?? [], catalog.learningPaths ?? [], catalog.courses ?? []];
-  const item = pools
-    .flatMap((pool) => pool)
-    .find((entry) => entry['uid'] === courseId);
+async function learnApiGet(path: string): Promise<Record<string, unknown>> {
+  const token = await getLearnAccessToken();
+  const response = await fetch(
+    `${LEARN_API_BASE}${path}?api-version=${LEARN_API_VERSION}&locale=en-us`,
+    { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` } },
+  );
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('MSLEARN_AUTH_FAILED');
+  }
+  if (!response.ok) {
+    throw new Error(`MSLEARN_API_HTTP_${response.status}`);
+  }
+  return (await response.json()) as Record<string, unknown>;
+}
+
+async function fetchMicrosoftLearn(
+  url: URL,
+  courseId: string,
+): Promise<UnifiedCourseMetadata> {
+  if (!courseId) throw new Error('MSLEARN_NOT_FOUND');
+  // Direct resource endpoints: modules for /modules/<uid-slug>, units for
+  // /units/<uid>, learning-paths for /paths|/learning-paths. The catalog uid
+  // is learn.<product>.<slug>; the URL slug alone may not be the full uid, so
+  // resolve via the list endpoint filtered search when direct lookup misses.
+  const path = url.pathname.toLowerCase();
+  const isUnit = path.includes('/units/');
+  const isPath = path.includes('/learning-paths/') || path.includes('/paths/');
+
+  let endpoint = isUnit ? 'units' : isPath ? 'learning-paths' : 'modules';
+  let resourceId: string = courseId;
+
+  // Resolve slug -> uid via the modules list endpoint (search filter, not a
+  // full-catalogue download; cached in slugCache).
+  const direct = await learnApiGet(`/${endpoint}/${resourceId}`).catch(() => null);
+  let item: Record<string, unknown> | null = direct;
+
   if (!item) {
-    throw new Error('No matching Microsoft Learn content found for that identifier.');
+    const resolvedId = await resolveLearnUid(endpoint, courseId);
+    if (!resolvedId) throw new Error('MSLEARN_NOT_FOUND');
+    resourceId = resolvedId;
+    item = await learnApiGet(`/${endpoint}/${resourceId}`);
+  }
+  if (!item) throw new Error('MSLEARN_NOT_FOUND');
+
+  const itemUrl = typeof item['url'] === 'string' ? item['url'] : url.toString();
+  const meta = emptyUnifiedMetadata(itemUrl);
+  const api: Provenance = 'confirmed_api';
+  meta.title = { value: (item['title'] as string) ?? null, provenance: api };
+  meta.description = { value: (item['summary'] as string) ?? null, provenance: api };
+  meta.institution = { value: 'Microsoft', provenance: api };
+  meta.sourceProvider = 'Microsoft Learn';
+  meta.durationMinutes = {
+    value: (item['duration_in_minutes'] as number) ?? null,
+    provenance: api,
+  };
+  meta.language = { value: (item['locale'] as string) ?? null, provenance: api };
+
+  // Units of a module: fetch actual unit metadata (verified titles) via the
+  // units referenced in the module resource.
+  const unitIds = (item['units'] as string[] | undefined) ?? [];
+  if (unitIds.length > 0 && !isUnit) {
+    const lessons: string[] = [];
+    // Fetch unit resources in small batches; each has a verified title.
+    for (const unitId of unitIds.slice(0, 20)) {
+      try {
+        const unit = await learnApiGet(`/units/${unitId}`);
+        const t = (unit['title'] as string) ?? null;
+        if (t) lessons.push(t);
+      } catch {
+        // Unit fetch failure: leave that lesson out rather than guessing.
+      }
+    }
+    meta.lessons = { value: lessons, provenance: lessons.length ? api : 'unverified' };
+  }
+  if (isPath) {
+    // Learning paths list their child modules — module-level outline.
+    const moduleIds = (item['modules'] as string[] | undefined) ?? [];
+    const moduleTitles: string[] = [];
+    for (const moduleId of moduleIds.slice(0, 20)) {
+      try {
+        const m = await learnApiGet(`/modules/${moduleId}`);
+        const t = (m['title'] as string) ?? null;
+        if (t) moduleTitles.push(t);
+      } catch {
+        // Leave missing module out.
+      }
+    }
+    meta.modules = {
+      value: moduleTitles,
+      provenance: moduleTitles.length ? api : 'unverified',
+    };
   }
 
-  const meta = emptyUnifiedMetadata(String(item['url'] ?? ''));
-  meta.title = (item['title'] as string) ?? null;
-  meta.description = (item['summary'] as string) ?? null;
-  meta.institution = 'Microsoft';
-  meta.sourceProvider = 'Microsoft Learn';
-  meta.durationMinutes = (item['duration_in_minutes'] as number) ?? null;
-  meta.durationText =
-    meta.durationMinutes !== null ? `${meta.durationMinutes} minutes` : null;
-  meta.language = (item['locale'] as string) ?? null;
   meta.retrievalMethod = 'official_api';
   meta.retrievedAt = new Date().toISOString();
+  meta.aiProcessingPermitted = true; // metadata via official API; catalogue data
   meta.dataUsePermission = 'confirmed_api';
-
-  // Units are the lesson-level breakdown of a module — the catalog returns
-  // unit uids (strings), so derive readable titles from the final slug part.
-  const units = (item['units'] as string[] | undefined) ?? [];
-  meta.lessonTitles = units
-    .map((uid) => {
-      const last = uid.split('.').pop() ?? uid;
-      return last
-        .split('-')
-        .filter(Boolean)
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(' ');
-    })
-    .filter(Boolean);
-  meta.moduleTitles = meta.lessonTitles.length > 0 ? [] : [meta.title ?? ''];
-
   return meta;
+}
+
+const learnSlugCache = new Map<string, { uid: string; at: number }>();
+const LEARN_SLUG_TTL = 10 * 60 * 1000;
+
+/** Resolve a URL slug to the catalog uid using the filtered list endpoint. */
+async function resolveLearnUid(endpoint: string, slug: string): Promise<string | null> {
+  const cached = learnSlugCache.get(slug);
+  if (cached && Date.now() - cached.at < LEARN_SLUG_TTL) return cached.uid;
+  const token = await getLearnAccessToken();
+  const response = await fetch(
+    `${LEARN_API_BASE}/${endpoint}?api-version=${LEARN_API_VERSION}&locale=en-us&maxpagesize=100`,
+    { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) return null;
+  const page = (await response.json()) as {
+    value?: { uid?: string; url?: string }[];
+    nextLink?: string;
+  };
+  const items = page.value ?? [];
+  const match = items.find(
+    (i) => (i.url ?? '').endsWith(`/${slug}`) || (i.uid ?? '').endsWith(`.${slug}`),
+  );
+  if (match?.uid) {
+    learnSlugCache.set(slug, { uid: match.uid, at: Date.now() });
+    return match.uid;
+  }
+  return null;
 }
 
 const MICROSOFT_LEARN_ADAPTER: CourseProviderAdapter = {
   id: 'microsoft_learn',
   label: 'Microsoft Learn',
   domains: ['learn.microsoft.com'],
-  parseCourseId: (url) => {
-    const m = url.pathname.match(
-      /^\/(?:training\/)?(?:courses|modules|paths)\/([a-z0-9-]+)/i,
-    );
-    // Learn uids look like "learn.azure.intro-to-azure-fundamentals" — the
-    // catalog API takes the full uid, which is the path slug prefixed by the
-    // product namespace. The slug alone is not the uid; callers should use
-    // resolveMicrosoftLearnUid (below) for URL-based lookups.
-    return m ? m[1] : null;
-  },
+  parseCourseId: (url) =>
+    url.pathname.match(/\/(?:modules|units|courses|paths|learning-paths)\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: 'official_api_available',
     publicPageReader: 'public_page_reader_allowed',
   },
-  apiDocsUrl: 'https://learn.microsoft.com/en-us/support/learn/catalog-api',
+  apiDocsUrl: 'https://learn.microsoft.com/en-us/training/support/integrations-learn-platform-api-catalog',
   apiRequirements:
-    'None — the Catalog API is public and requires no authentication or approval.',
+    'Microsoft Entra ID app registration with app-only access; scope https://learn.microsoft.com/.default. Netlify env vars: MSLEARN_TENANT_ID, MSLEARN_CLIENT_ID, MSLEARN_CLIENT_SECRET.',
   availableFields: [
-    'title',
-    'summary/description',
-    'duration_in_minutes',
-    'levels',
-    'roles',
-    'products',
-    'subjects',
-    'units (lesson titles)',
-    'locale',
-    'url',
+    'title', 'summary/description', 'duration_in_minutes', 'locale',
+    'levels', 'roles', 'units (verified unit titles)', 'url',
   ],
   dataUseRestrictions:
-    'Microsoft Learn content is publicly published for learning use; metadata is retrieved via the official public Catalog API for personal study planning. Content itself remains © Microsoft — only metadata fields are stored, never course units or lesson bodies.',
+    'Catalogue metadata retrieved via the official Learn Platform API. The API provides metadata and links, not full lesson content. Content remains © Microsoft; only metadata is stored.',
   fetchViaApi: fetchMicrosoftLearn,
 };
 
+// ------------------------------------------------------ Coursera
+
 /**
- * Resolve a Microsoft Learn uid from a course page URL. The catalog API
- * needs the full uid (e.g. learn.azure.intro-to-azure-fundamentals), while
- * page URLs carry only the slug. This queries the catalog by slug match.
+ * Coursera Catalog API — api.coursera.org responds publicly today (verified
+ * live: courses.v1 with fields + slug lookup, partners.v1, instructors.v1).
+ * Data USE is governed by the Developer Program Agreement: enrolment in the
+ * developer program (building.coursera.org/developer-program) requires
+ * accepting the agreement; the ToS restricts scraping/TDM without consent.
+ * LearnFlow treats API metadata retrieval as available, with downstream AI
+ * structuring gated on the agreement — hence approval_required for AI use.
  */
-export async function resolveMicrosoftLearnUid(
-  slug: string,
-): Promise<string | null> {
-  const response = await fetch(
-    `https://learn.microsoft.com/api/catalog/?locale=en-us`,
-    { headers: { Accept: 'application/json' } },
-  );
-  if (!response.ok) return null;
-  const catalog = (await response.json()) as {
-    modules?: { uid: string; url?: string }[];
-    learningPaths?: { uid: string; url?: string }[];
-    courses?: { uid: string; url?: string }[];
-  };
-  const all = [
-    ...(catalog.modules ?? []),
-    ...(catalog.learningPaths ?? []),
-    ...(catalog.courses ?? []),
-  ];
-  const match = all.find((item) => {
-    const itemUrl = item.url ?? '';
-    return itemUrl.endsWith(`/${slug}`) || item.uid.endsWith(`.${slug}`);
-  });
-  return match?.uid ?? null;
+const COURSERA_API_BASE = 'https://api.coursera.org/api';
+
+interface CourseraCourse {
+  id?: string;
+  slug?: string;
+  name?: string;
+  description?: string;
+  partnerIds?: string[];
+  instructorIds?: string[];
+  primaryLanguages?: string[];
+  plannedCourseHours?: number | string;
+  durationString?: string;
+  courseType?: string;
 }
 
-// ---------------------------------------------------------------- registry
+async function fetchCoursera(_url: URL, courseId: string): Promise<UnifiedCourseMetadata> {
+  const fields =
+    'courseId,name,description,photoUrl,partnerIds,instructorIds,primaryLanguages,plannedCourseHours,durationString';
+  const response = await fetch(
+    `${COURSERA_API_BASE}/courses.v1?q=slug&slug=${encodeURIComponent(courseId)}&fields=${fields}`,
+    { headers: { Accept: 'application/json' } },
+  );
+  if (!response.ok) {
+    throw new Error(`COURSERA_API_HTTP_${response.status}`);
+  }
+  const data = (await response.json()) as { elements?: CourseraCourse[] };
+  const course = data.elements?.[0];
+  if (!course) throw new Error('COURSERA_NOT_FOUND');
+
+  const meta = emptyUnifiedMetadata(`https://www.coursera.org/learn/${courseId}`);
+  const api: Provenance = 'confirmed_api';
+  meta.title = { value: course.name ?? null, provenance: api };
+  meta.description = { value: course.description ?? null, provenance: api };
+  meta.language = {
+    value: course.primaryLanguages?.[0] ?? null,
+    provenance: api,
+  };
+  const hours = course.plannedCourseHours
+    ? Number(course.plannedCourseHours)
+    : null;
+  meta.durationMinutes = {
+    value: hours !== null && !Number.isNaN(hours) ? hours * 60 : null,
+    provenance: api,
+  };
+  meta.sourceProvider = 'Coursera';
+  meta.retrievalMethod = 'official_api';
+  meta.retrievedAt = new Date().toISOString();
+  // Catalogue API access is open, but downstream AI structuring requires
+  // acceptance of the Developer Program Agreement — unconfirmed here.
+  meta.aiProcessingPermitted = false;
+  meta.dataUsePermission = 'confirmed_api';
+
+  // Partner (institution) and instructor names via detail endpoints.
+  if (course.partnerIds?.[0]) {
+    try {
+      const p = await fetch(
+        `${COURSERA_API_BASE}/partners.v1?id=${course.partnerIds[0]}&fields=name`,
+        { headers: { Accept: 'application/json' } },
+      );
+      const pd = (await p.json()) as { elements?: { name?: string }[] };
+      meta.institution = { value: pd.elements?.[0]?.name ?? null, provenance: api };
+    } catch {
+      // leave unverified
+    }
+  }
+  const instructorNames: string[] = [];
+  for (const instructorId of (course.instructorIds ?? []).slice(0, 5)) {
+    try {
+      const r = await fetch(
+        `${COURSERA_API_BASE}/instructors.v1?id=${instructorId}&fields=name`,
+        { headers: { Accept: 'application/json' } },
+      );
+      const d = (await r.json()) as { elements?: { name?: string }[] };
+      const n = d.elements?.[0]?.name;
+      if (n) instructorNames.push(n);
+    } catch {
+      // leave out
+    }
+  }
+  meta.instructors = {
+    value: instructorNames,
+    provenance: instructorNames.length ? api : 'unverified',
+  };
+
+  return meta;
+}
+
+const COURSERA_ADAPTER: CourseProviderAdapter = {
+  id: 'coursera',
+  label: 'Coursera',
+  domains: ['coursera.org'],
+  parseCourseId: (url) => url.pathname.match(/^\/learn\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    // Catalog API is live; the Developer Program Agreement governs data use.
+    officialApi: 'approval_required',
+    publicPageReader: 'manual_import_only',
+  },
+  apiDocsUrl: 'https://dev.coursera.com/',
+  apiRequirements:
+    'The Catalog API (api.coursera.org) responds publicly. Formal data-use authorisation — including AI processing and redistribution — requires enrolment in the Coursera Developer Program (building.coursera.org/developer-program/agreement) and acceptance of its terms. Coursera Business/Campus/Government APIs are organisation-scoped and do NOT grant marketplace catalogue rights.',
+  availableFields: [
+    'courseId', 'name (title)', 'description', 'slug', 'partnerIds',
+    'instructorIds', 'primaryLanguages', 'plannedCourseHours',
+    'durationString', 'courseType',
+  ],
+  dataUseRestrictions:
+    'Coursera Terms of Use (effective 1 January 2026) prohibit scraping and text/data mining without prior written consent. Catalog API metadata retrieval is available; downstream AI structuring is gated until the Developer Program Agreement is accepted by the product owner.',
+  fetchViaApi: fetchCoursera,
+};
+
+// ------------------------------------------------------ Udemy (corrected)
+
+const UDEMY_ADAPTER: CourseProviderAdapter = {
+  id: 'udemy',
+  label: 'Udemy',
+  domains: ['udemy.com'],
+  parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    // Affiliate API v2 is DISCONTINUED (marked since 1 January 2025 on
+    // udemy.com/developers/affiliate/ — page now 403s). No verified
+    // operational marketplace API route exists for third parties today.
+    officialApi: 'approval_required',
+    publicPageReader: 'manual_import_only',
+  },
+  apiDocsUrl: 'https://www.udemy.com/developers/affiliate/',
+  apiRequirements:
+    'The legacy Affiliate API v2 is discontinued (since 1 January 2025). Udemy Business APIs cover only an organisation\'s own account content and do NOT grant consumer-marketplace catalogue access. An operational, authorised marketplace route must be verified through Udemy\'s partner programme before any automatic import.',
+  availableFields: null,
+  dataUseRestrictions:
+    'Udemy Terms of Use (updated 31 July 2026) prohibit scraping and automated access outside permitted API functionality. Until an operational authorised route is verified, consumer marketplace import stays user-assisted.',
+};
+
+// ------------------------------------------------------ edX / Open edX / generic
+
+const EDX_ADAPTER: CourseProviderAdapter = {
+  id: 'edx',
+  label: 'edX',
+  domains: ['edx.org'],
+  parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: 'approval_required',
+    publicPageReader: 'public_page_reader_allowed',
+  },
+  apiDocsUrl: 'https://docs.edx.org/',
+  apiRequirements:
+    'edX catalogue/discovery APIs require partner credentials (HTTP 403 observed without them). Public page reading remains permitted.',
+  availableFields: ['title', 'description', 'partner/institution', 'levels', 'subjects'],
+  dataUseRestrictions:
+    'Catalogue API usage requires edX partner credentials; metadata use is governed by the partner agreement. Public page metadata is treated as permitted-public-metadata.',
+};
+
+const OPENEDX_ADAPTER: CourseProviderAdapter = {
+  id: 'openedx',
+  label: 'Open edX installation',
+  domains: ['openedx.org'],
+  parseCourseId: (url) => url.pathname.match(/\/courses\/([^/]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: 'credentials_required',
+    publicPageReader: 'page_reader_requires_review',
+  },
+  apiDocsUrl: 'https://edx.readthedocs.io/projects/edx-platform-api/',
+  apiRequirements:
+    'Open edX is self-hostable: each installation (on its own domain — this adapter only matches openedx.org itself) defines its own authentication and terms. Supporting an additional installation requires explicitly configuring that domain and reviewing its access terms. Enrolment-gated content is never accessed.',
+  availableFields: ['course structure', 'blocks', 'discussion topics'],
+  dataUseRestrictions: 'Per installation; requires per-domain review.',
+};
+
+const GENERIC_ADAPTER: CourseProviderAdapter = {
+  id: 'unknown',
+  label: 'Unrecognised site',
+  domains: [],
+  parseCourseId: () => null,
+  capabilities: {
+    officialApi: 'unsupported',
+    // Unknown is NOT "verified permitted": page reading proceeds but the
+    // result is labelled unverified and never presented as an authorised
+    // integration.
+    publicPageReader: 'page_reader_requires_review',
+  },
+  apiDocsUrl: null,
+  apiRequirements: null,
+  availableFields: null,
+  dataUseRestrictions:
+    'This provider has not been reviewed. Public accessibility is not authorisation: retrieved metadata is marked unverified and AI structuring of it requires the user to confirm they are authorised to process the content. The link can always be saved and the course entered manually.',
+};
 
 export const PROVIDER_ADAPTERS: CourseProviderAdapter[] = [
   MICROSOFT_LEARN_ADAPTER,
-  // --- Providers with documented API restrictions (approval-based) ---
-  {
-    id: 'coursera',
-    label: 'Coursera',
-    domains: ['coursera.org'],
-    parseCourseId: (url) => url.pathname.match(/^\/learn\/([a-z0-9-]+)/i)?.[1] ?? null,
-    capabilities: {
-      officialApi: 'approval_required',
-      publicPageReader: 'manual_import_only',
-    },
-    apiDocsUrl: 'https://www.coursera.org/partners',
-    apiRequirements:
-      'Coursera offers API access through its partner/enterprise programmes only. No public developer API for course metadata is available to individual applications; access requires a signed partnership agreement.',
-    availableFields: null, // unknown until an agreement exists
-    dataUseRestrictions:
-      'Coursera Terms of Use (effective 1 January 2026) prohibit scraping and text/data mining of Coursera content without prior written consent. Downstream AI processing of retrieved content would also require that consent.',
-  },
-  {
-    id: 'udemy',
-    label: 'Udemy',
-    domains: ['udemy.com'],
-    parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
-    capabilities: {
-      officialApi: 'credentials_required',
-      publicPageReader: 'manual_import_only',
-    },
-    apiDocsUrl: 'https://www.udemy.com/affiliate/',
-    apiRequirements:
-      'The Udemy Affiliate API is available to approved affiliate partners (application + acceptance required). Udemy Business APIs cover only an organisation\'s own Udemy Business account content — they do NOT grant consumer-marketplace catalogue access.',
-    availableFields: ['title', 'description', 'instructor', 'headline', 'duration'],
-    dataUseRestrictions:
-      'Udemy API Agreement requires attribution, limits storage of course data, and prohibits scraping outside the permitted API. Terms of Use (updated 31 July 2026) prohibit scraping and automated access outside permitted API functionality.',
-  },
-  {
-    id: 'edx',
-    label: 'edX',
-    domains: ['edx.org'],
-    parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
-    capabilities: {
-      officialApi: 'approval_required',
-      publicPageReader: 'public_page_reader_allowed',
-    },
-    apiDocsUrl: 'https://docs.edx.org/',
-    apiRequirements:
-      'edX catalogue/discovery APIs require API credentials issued to partners or enterprise clients (HTTP 403 observed without credentials). Public page reading is retained as the permitted path.',
-    availableFields: ['title', 'description', 'partner/institution', 'levels', 'subjects'],
-    dataUseRestrictions:
-      'Catalogue API usage requires edX partner credentials; retrieved metadata use is governed by the edX partner agreement. Public page metadata extraction is treated as permitted-public-metadata.',
-  },
-  {
-    id: 'openedx',
-    label: 'Open edX (per installation)',
-    domains: ['openedx.org'],
-    parseCourseId: (url) => url.pathname.match(/\/courses\/([^/]+)/i)?.[1] ?? null,
-    capabilities: {
-      officialApi: 'credentials_required',
-      publicPageReader: 'public_page_reader_allowed',
-    },
-    apiDocsUrl: 'https://edx.readthedocs.io/projects/edx-platform-api/',
-    apiRequirements:
-      'Open edX is self-hostable; each installation defines its own authentication and terms. Course structure APIs generally require enrolment or staff credentials. Per-installation review required.',
-    availableFields: ['course structure', 'blocks', 'discussion topics'],
-    dataUseRestrictions:
-      'Per installation. Public demo content may be readable; enrolment-gated content is never accessed.',
-  },
+  COURSERA_ADAPTER,
+  UDEMY_ADAPTER,
+  EDX_ADAPTER,
+  OPENEDX_ADAPTER,
 ];

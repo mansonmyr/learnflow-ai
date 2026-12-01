@@ -40,15 +40,38 @@ export type ReaderStatus =
 export type ExtractedCourseMetadata = {
   title: string | null;
   description: string | null;
+  instructors: string[];
+  institution: string | null;
   provider: string | null;
   /** True when a JSON-LD /schema.org/Course object was found. */
   hasStructuredData: boolean;
+  /** Module/lesson outline (kept structured; provenance per group). */
+  modules: string[];
+  lessons: string[];
+  learningObjectives: string[];
   /** Headings extracted from the page (potential syllabus sections). */
   headings: string[];
+  durationMinutes: number | null;
   /** Extracted course identifier, where the URL shape allows it. */
   courseId: string | null;
   url: string;
   language: string | null;
+  retrievalMethod: string;
+  retrievedAt: string | null;
+  aiProcessingPermitted: boolean;
+  dataUsePermission: string;
+  /** Per-field provenance (matches the server contract). */
+  provenance: {
+    title: string;
+    description: string;
+    instructors: string;
+    institution: string;
+    language: string;
+    durationMinutes: string;
+    learningObjectives: string;
+    modules: string;
+    lessons: string;
+  };
 };
 
 export type ReaderSuccess = {
@@ -284,14 +307,23 @@ export async function readCoursePage(
     httpStatus?: number;
     url?: string;
     content?: {
-      title: string | null;
-      description: string | null;
+      title: { value: string | null; provenance: string };
+      description: { value: string | null; provenance: string };
+      instructors: { value: string[]; provenance: string };
+      institution: { value: string | null; provenance: string };
+      language: { value: string | null; provenance: string };
+      durationMinutes: { value: number | null; provenance: string };
+      learningObjectives: { value: string[]; provenance: string };
+      modules: { value: string[]; provenance: string };
+      lessons: { value: string[]; provenance: string };
       provider: string | null;
       hasStructuredData: boolean;
-      headings: string[];
       syllabusFound: boolean;
       url: string;
-      language: string | null;
+      retrievalMethod: string;
+      retrievedAt: string | null;
+      aiProcessingPermitted: boolean;
+      dataUsePermission: string;
     };
   };
 
@@ -331,13 +363,13 @@ export async function readCoursePage(
 
   const content = functionResult.content!;
 
-  // Stage 4: extraction already happened server-side with the identical
-  // shared extraction module. Map the server content into the contract.
+  // Stage 4: extraction already happened server-side. Map the structured
+  // content (per-field provenance preserved) into the reader contract.
   onStage?.('Extracting course metadata and syllabus…');
-  const title = content.title;
-  const description = content.description;
-  const language = content.language;
-  const headings = content.headings;
+  const title = content.title.value;
+  const description = content.description.value;
+  const language = content.language.value;
+  const headings = [...content.modules.value, ...content.lessons.value];
   if (content.provider) providerLabel = content.provider;
   const syllabusFound = content.syllabusFound;
 
@@ -368,12 +400,33 @@ export async function readCoursePage(
     metadata: {
       title,
       description,
+      instructors: content.instructors.value,
+      institution: content.institution.value,
       provider: providerLabel,
       hasStructuredData: content.hasStructuredData,
+      modules: content.modules.value,
+      lessons: content.lessons.value,
+      learningObjectives: content.learningObjectives.value,
       headings,
+      durationMinutes: content.durationMinutes.value,
       courseId,
       url: content.url,
       language,
+      retrievalMethod: content.retrievalMethod,
+      retrievedAt: content.retrievedAt,
+      aiProcessingPermitted: content.aiProcessingPermitted,
+      dataUsePermission: content.dataUsePermission,
+      provenance: {
+        title: content.title.provenance,
+        description: content.description.provenance,
+        instructors: content.instructors.provenance,
+        institution: content.institution.provenance,
+        language: content.language.provenance,
+        durationMinutes: content.durationMinutes.provenance,
+        learningObjectives: content.learningObjectives.provenance,
+        modules: content.modules.provenance,
+        lessons: content.lessons.provenance,
+      },
     },
   };
 }
