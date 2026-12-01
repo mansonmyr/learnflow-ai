@@ -38,15 +38,13 @@ export function getFirebaseServices(): FirebaseServices {
 
   const config = readFirebaseConfig();
 
-  // App Check debug mode must be enabled before initializeAppCheck.
-  if (!config.appCheckSiteKey && isDev) {
-    const globals = globalThis as Record<string, unknown>;
-    if (config.appCheckDebugToken) {
-      globals.FIREBASE_APPCHECK_DEBUG_TOKEN = config.appCheckDebugToken;
-    } else if (globals.FIREBASE_APPCHECK_DEBUG_TOKEN === undefined) {
-      // Let the SDK print a fresh debug token for console registration.
-      globals.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
-    }
+  // App Check debug mode must be enabled before initializeAppCheck. When no
+  // debug token is configured in .env, leaving the global unset (rather than
+  // forcing `true`) keeps the SDK from generating an unregistered random
+  // token; set VITE_APPCHECK_DEBUG_TOKEN after registering one in the console.
+  if (!config.appCheckSiteKey && isDev && config.appCheckDebugToken) {
+    (globalThis as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
+      config.appCheckDebugToken;
   }
 
   const app = getApps().length > 0 ? getApp() : initializeApp(config);
@@ -59,8 +57,6 @@ export function getFirebaseServices(): FirebaseServices {
     });
     appCheckEnabled = true;
   } else if (isDev) {
-    // No site key: use the CustomProvider class with a token function; the
-    // FIREBASE_APPCHECK_DEBUG_TOKEN global set above drives debug attestation.
     initializeAppCheck(app, {
       provider: new CustomProvider({
         getToken: async () => ({ token: '', expireTimeMillis: 0 }),

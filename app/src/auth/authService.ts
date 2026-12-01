@@ -4,12 +4,15 @@
  */
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   GoogleAuthProvider,
+  onAuthStateChanged,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
-import type { AuthError } from 'firebase/auth';
+import type { Auth, AuthError, User } from 'firebase/auth';
 
 import { getFirebaseServices } from '../lib/firebase';
 
@@ -34,7 +37,7 @@ export function describeAuthError(error: unknown): string {
     case 'auth/popup-closed-by-user':
       return 'Google sign-in was cancelled.';
     case 'auth/popup-blocked':
-      return 'The Google sign-in popup was blocked. Allow popups and try again.';
+      return 'The Google sign-in popup was blocked. Redirecting to Google instead…';
     case 'auth/operation-not-allowed':
       return 'This sign-in method is not enabled. Contact the app owner.';
     case 'auth/network-request-failed':
@@ -63,8 +66,59 @@ export async function signInWithEmail(email: string, password: string): Promise<
   await signInWithEmailAndPassword(auth, email, password);
 }
 
+/**
+ * Google sign-in. Uses the popup flow first (best UX in normal desktop
+ * browsers), and when the popup is blocked — as happens on iPad Safari and
+ * embedded browsers — falls back to the full-page redirect flow.
+ */
 export async function signInWithGoogle(): Promise<void> {
   const { auth } = getFirebaseServices();
   const provider = new GoogleAuthProvider();
-  await signInWithPopup(auth, provider);
+  try {
+    await signInWithPopup(auth, provider);
+  } catch (error) {
+    const code = (error as AuthError)?.code ?? '';
+    if (code === 'auth/popup-blocked' || code === 'auth/popup-failed-to-open' || code === 'auth/cancelled-popup-request') {
+      // Full-page redirect; the result is consumed on return by
+      // completeGoogleRedirectIfPending() at mount.
+      await signInWithRedirect(auth, provider);
+      return;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Consume a pending Google redirect result after the browser returns from
+ * accounts.google.com. Call once when the sign-in page mounts. Returns the
+ * signed-in user if the redirect completed, otherwise null.
+ */
+export async function completeGoogleRedirectIfPending(): Promise<User | null> {
+  const { auth } = getFirebaseServices();
+  try {
+    const result = await getRedirectResult(auth);
+    return result?.user ?? null;
+  } catch (error) {
+    const code = (error as AuthError)?.code ?? '';
+    // No pending redirect is the normal case on a fresh visit.
+    if (code === 'auth/no-auth-event') return null;
+    throw error;
+  }
+}
+
+/** Wait for the auth state to settle after a redirect (used in tests). */
+export function waitForAuthState(auth: Auth, timeoutMs = 5000): Promise<User | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      unsubscribe();
+      resolve(auth.currentUser);
+    }, timeoutMs);
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(user);
+      }
+    });
+  });
 }

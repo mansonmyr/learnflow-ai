@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { useAuth } from '../auth/AuthContext';
 import {
+  completeGoogleRedirectIfPending,
   describeAuthError,
   registerWithEmail,
   signInWithEmail,
@@ -22,7 +23,25 @@ export default function SignInPage() {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Consume a pending Google redirect result when returning from accounts.google.com.
+  useEffect(() => {
+    let cancelled = false;
+    completeGoogleRedirectIfPending()
+      .then((returnedUser) => {
+        if (!cancelled && returnedUser) {
+          navigate(from, { replace: true });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(describeAuthError(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate, from]);
 
   if (user) {
     navigate(from, { replace: true });
@@ -53,13 +72,14 @@ export default function SignInPage() {
 
   const handleGoogle = async () => {
     setError(null);
+    setNotice(null);
     setBusy(true);
     try {
       await signInWithGoogle();
+      // Popup path resolves here; redirect path navigates away and back.
       navigate(from, { replace: true });
     } catch (err) {
       setError(describeAuthError(err));
-    } finally {
       setBusy(false);
     }
   };
@@ -115,6 +135,11 @@ export default function SignInPage() {
           {error && (
             <p className="form-error" role="alert">
               {error}
+            </p>
+          )}
+          {notice && (
+            <p className="form-notice" role="status">
+              {notice}
             </p>
           )}
 

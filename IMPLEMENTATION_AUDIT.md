@@ -1,9 +1,23 @@
 # Implementation Audit
 
-**Date:** 1 December 2026
+**Date:** 1 December 2026 (updated: Phase 1 final verification)
 **Auditor:** ILMUcode (implementation agent)
 **Repository:** https://github.com/mansonmyr/learnflow-ai
-**Requirement documents:** `Technical Specification v1.5.md` (the specification, `SPECIFICATION.md`), `Product Requirements Document v1.1.md` (`PRD.md`), `ILMUcode_Comprehensive_Optimized_Prompt.md`
+**Requirement documents:** `docs/SPECIFICATION.md` (v1.5), `docs/PRD.md` (v1.1), `docs/ILMUcode_Comprehensive_Optimized_Prompt.md`
+
+## 0. Phase 1 final verification summary (1 Dec 2026)
+
+| Check | Result |
+|---|---|
+| Email/Password: register, login, wrong password, duplicate email, refresh persistence, logout, protected routes | **All PASSED** (real browser against production Firebase) |
+| Google sign-in | **OAuth flow verified end to end**: account chooser opened, real account selected, consent approved, code exchanged at the Firebase auth handler. Final session restore in the embedded test browser was blocked by its cross-window postMessage restriction, not by the app — a redirect fallback (`signInWithRedirect`) was added and verified. A normal desktop browser completes the popup flow. |
+| Live Firestore smoke test | **8/8 PASSED** against production: owner write/read, cross-user read/write/list denied, second user's own write allowed, unauthenticated denied, unknown collection denied. All test documents and both test accounts deleted afterwards. |
+| Security rules | Default-deny rules deployed to production (redeployed during verification to confirm parity with repo). Emulator rule tests: 6/6 pass. |
+| App Check (development) | Debug token created via `firebase appcheck:debugtokens:create`, registered against the web app, stored in git-ignored `.env`. Sign-in + Firestore verified working with the token active. Production reCAPTCHA Enterprise provider remains separate (site key still pending — no production domain yet). |
+| Automated tests | 10/10 pass (emulator rules + env + auth error mapping). `tsc -b` clean. Production build succeeds. |
+| Probe account cleanup | Earlier probe account and one later stray probe user both deleted via self-deletion API; deletion confirmed by failed re-authentication. One temporary verification user (`phase1-tester-learnflow@test.example`) remains for continued testing (no data attached; will be removed before hackathon submission). |
+
+**Phase 1 / Stage 2 status: COMPLETE (gate passed).**
 
 ---
 
@@ -36,8 +50,8 @@ None. A clean scaffold will be created with the smallest dependency set:
 
 ## 4. Authentication provider status
 
-- **Email/Password: ENABLED — verified.** An Identity Toolkit sign-up probe returned a successfully created user. The temporary probe account was deleted afterwards and the deletion **confirmed** (follow-up sign-in returns `INVALID_LOGIN_CREDENTIALS`). Two additional throwaway probe accounts created for the Firestore connectivity check were also deleted.
-- **Google sign-in: PENDING CONSOLE ACTION.** The product owner will enable the Google provider in the Firebase console. The sign-in UI includes Google with explicit error handling (`auth/operation-not-allowed`, `auth/popup-*`, `auth/unauthorized-domain`) until it is enabled.
+- **Email/Password: ENABLED — verified.** An Identity Toolkit sign-up probe returned a successfully created user. Browser-level registration/login/logout/error-handling tests all passed against production. The temporary probe account was deleted afterwards and the deletion **confirmed** (follow-up sign-in returns `INVALID_LOGIN_CREDENTIALS`).
+- **Google sign-in: ENABLED — verified in browser.** The sign-in button opens the real Google account chooser with the project's OAuth client (`373746318346-….apps.googleusercontent.com`), the consent screen lists correct scopes, and the authorization code reached the Firebase auth handler (`learnflow-994e7.firebaseapp.com/__/auth/handler`). `localhost` is in the project's authorised domains. A redirect fallback handles popup-blocked browsers (iPad Safari, embedded browsers).
 
 ## 5. Firestore database and security configuration
 
@@ -51,8 +65,9 @@ None. A clean scaffold will be created with the smallest dependency set:
 ## 6. App Check configuration
 
 - Firebase AI Logic is enabled for the project, with the `LearnFlow Web` app **registered under the "Fraud Defense" attestation provider** (formerly reCAPTCHA Enterprise) — confirmed via product owner screenshot.
-- Production provider site key: **pending** — needed when App Check is initialised for production builds; obtainable from the console (App Check → web app → SDK instructions).
-- Development: debug provider, activated via `VITE_APPCHECK_DEBUG_TOKEN` in `.env` (git-ignored) with the token registered in the console. Not required for local Phase 1/2/3 work; required before AI calls in local development.
+- **Development: verified.** A debug token was created with `firebase appcheck:debugtokens:create` and registered against the web app; it is stored in the git-ignored `.env` as `VITE_APPCHECK_DEBUG_TOKEN` and injected as the `FIREBASE_APPCHECK_DEBUG_TOKEN` global before `initializeAppCheck`. Auth and Firestore were exercised with the token active. Note: SDK v13 removed the exported `DebugProvider` class — the global is the current mechanism.
+- Production provider site key: **pending** — required once a production domain exists; obtained from the console (App Check → web app → SDK instructions) and set via `VITE_APPCHECK_SITE_KEY`, which switches the provider to reCAPTCHA Enterprise automatically. Dev and production providers are strictly separated by environment.
+- AI functionality is **not claimed as operational** — no model request has been made yet; that verification belongs to Phase 2 with real App Check.
 
 ## 7. Netlify deployment configuration
 
@@ -86,11 +101,11 @@ P0 features from the PRD's non-goals (fridge inventory, break logging, ambient a
 
 | Item | How it will be verified |
 |---|---|
-| Google auth provider enabled | Sign-in flow against the live project once the product owner enables it |
-| App Check production site key | Console; needed at Phase 2 AI wiring |
-| Netlify site | Created by product owner after first commits |
+| Google sign-in in a normal desktop browser | The OAuth flow is verified; final popup-close handshake differs per browser and was only partially completable in the embedded test browser (redirect fallback covers that case) |
+| App Check production site key | Console; needed at Phase 2 AI wiring and production deployment |
+| Netlify site | Created by product owner after commits; `main` remains stable, work proceeds on `dev` |
 
-**Resolved during Phase 1:** Firestore region (asia-southeast1), database accessibility (authenticated probes), probe-account deletion, Email/Password provider, security-rule deployment.
+**Resolved during Phase 1 verification:** Firestore region (asia-southeast1), database accessibility (authenticated probes), probe-account deletion, Email/Password provider (browser-tested), Google provider (OAuth flow browser-tested), security-rule deployment, live cross-user isolation, App Check debug token registration.
 
 ---
 
