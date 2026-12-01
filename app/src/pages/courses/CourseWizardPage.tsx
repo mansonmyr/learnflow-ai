@@ -16,7 +16,7 @@ import {
   validateStep,
 } from '../../domain/wizardSteps';
 import { checkUrlPolicy, type UrlPolicyResult } from '../../domain/urlPolicy';
-import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
+import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
 import { AiError } from '../../services/aiErrors';
 import { saveCourse, loadCourse } from '../../services/courseRepository';
@@ -442,16 +442,34 @@ function SourceStage(props: SourceStageProps) {
     if (!file) return;
     setPdfResult(null);
     setBusy(true);
-    const result = await extractPdfText(file, (p) =>
-      setProgress(
-        p.stage === 'reading' ? 'Reading the PDF…' : `Extracting — page ${p.currentPage} of ${p.totalPages}…`,
-      ),
-    );
-    setBusy(false);
-    if (result.ok) {
-      onPdfExtracted(result);
-    } else {
-      setPdfResult(result);
+    try {
+      const result = await extractPdfText(file, (p) =>
+        setProgress(
+          p.stage === 'reading'
+            ? 'Reading the PDF…'
+            : `Extracting — page ${p.currentPage} of ${p.totalPages}…`,
+        ),
+      );
+      if (result.ok) {
+        onPdfExtracted(result);
+      } else {
+        setPdfResult(result);
+      }
+    } catch (error) {
+      // Unexpected exception (extraction itself catches its own errors —
+      // this guards against anything thrown outside it).
+      setPdfResult({
+        ok: false,
+        fileName: file.name,
+        reason: 'unreadable',
+        message:
+          error instanceof Error && error.message
+            ? `PDF extraction failed unexpectedly: ${error.message}`
+            : 'PDF extraction failed unexpectedly. Try pasting the text instead.',
+      });
+    } finally {
+      setBusy(false);
+      setProgress('');
     }
   };
 
@@ -531,7 +549,7 @@ function SourceStage(props: SourceStageProps) {
       {method === 'pdf' && (
         <div className="source-panel">
           <p className="muted">
-            The file stays on your device. Selectable-text PDFs up to 15 MB / 100 pages.
+            The file stays on your device. Selectable-text PDFs up to {Math.round(PDF_MAX_BYTES / (1024 * 1024))} MB / {PDF_MAX_PAGES} pages. No OCR — scanned documents are not supported.
           </p>
           <label className="file-drop">
             <input
