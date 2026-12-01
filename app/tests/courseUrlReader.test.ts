@@ -139,9 +139,16 @@ describe('readCoursePage — local policy', () => {
             syllabusFound: false,
             url: 'https://www.coursera.org/learn/ml-intro',
             retrievalMethod: 'official_api',
+            retrievalMechanism: 'official_api',
             retrievedAt: '2026-12-01T12:00:00.000Z',
             aiProcessingPermitted: false,
-            dataUsePermission: 'permitted_public_metadata',
+            dataUsePermission: 'unverified',
+            permissions: {
+              officialApiAuthorisation: 'unverified',
+              metadataStorage: 'unverified',
+              aiProcessing: 'restricted',
+              distribution: 'unverified',
+            },
           },
         }),
         { status: 200 },
@@ -294,9 +301,16 @@ describe('readCoursePage — successful extraction (mocked HTML)', () => {
         syllabusFound: true,
         url: 'https://www.example-university.edu/course/data-analysis',
         retrievalMethod: 'public_page_reader',
+        retrievalMechanism: 'public_page_reader',
         retrievedAt: '2026-12-01T12:00:00.000Z',
         aiProcessingPermitted: false,
-        dataUsePermission: 'permitted_public_metadata',
+        dataUsePermission: 'unverified',
+        permissions: {
+          officialApiAuthorisation: 'unverified',
+          metadataStorage: 'unverified',
+          aiProcessing: 'unverified',
+          distribution: 'unverified',
+        },
       },
     });
     const result = await readCoursePage('https://www.example-university.edu/course/data-analysis');
@@ -333,9 +347,16 @@ describe('readCoursePage — successful extraction (mocked HTML)', () => {
         syllabusFound: false,
         url: 'https://www.example-academy.edu/course/cloud',
         retrievalMethod: 'public_page_reader',
+        retrievalMechanism: 'public_page_reader',
         retrievedAt: '2026-12-01T12:00:00.000Z',
         aiProcessingPermitted: false,
-        dataUsePermission: 'permitted_public_metadata',
+        dataUsePermission: 'unverified',
+        permissions: {
+          officialApiAuthorisation: 'unverified',
+          metadataStorage: 'unverified',
+          aiProcessing: 'unverified',
+          distribution: 'unverified',
+        },
       },
     });
     const result = await readCoursePage('https://www.example-academy.edu/course/cloud');

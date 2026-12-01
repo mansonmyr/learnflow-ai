@@ -128,9 +128,16 @@ export type ReaderResponse = {
     syllabusFound: boolean;
     url: string;
     retrievalMethod: string;
+    retrievalMechanism: string;
     retrievedAt: string | null;
     aiProcessingPermitted: boolean;
     dataUsePermission: string;
+    permissions: {
+      officialApiAuthorisation: string;
+      metadataStorage: string;
+      aiProcessing: string;
+      distribution: string;
+    };
   };
 };
 
@@ -624,9 +631,11 @@ function unifiedToResponse(meta: UnifiedCourseMetadata): ReaderResponse {
       syllabusFound,
       url: meta.sourceUrl,
       retrievalMethod: meta.retrievalMethod,
+      retrievalMechanism: meta.retrievalMechanism,
       retrievedAt: meta.retrievedAt,
       aiProcessingPermitted: meta.aiProcessingPermitted,
       dataUsePermission: meta.dataUsePermission,
+      permissions: meta.permissions,
     },
   };
 }
@@ -795,11 +804,18 @@ export default async function handler(request: Request): Promise<Response> {
       syllabusFound,
       url: fetchResult.finalUrl,
       retrievalMethod: 'public_page_reader',
+      retrievalMechanism: 'public_page_reader',
       retrievedAt: new Date().toISOString(),
       // Public page extraction is not automatically authorised for AI
       // structuring; the user must confirm their right to process it.
       aiProcessingPermitted: false,
-      dataUsePermission: 'permitted_public_metadata',
+      dataUsePermission: 'unverified',
+      permissions: {
+        officialApiAuthorisation: 'unverified',
+        metadataStorage: 'unverified',
+        aiProcessing: 'unverified',
+        distribution: 'unverified',
+      },
     },
   };
 

@@ -57,9 +57,19 @@ export type ExtractedCourseMetadata = {
   url: string;
   language: string | null;
   retrievalMethod: string;
+  retrievalMechanism: string;
   retrievedAt: string | null;
   aiProcessingPermitted: boolean;
   dataUsePermission: string;
+  /** May API-derived metadata be stored? (independent of AI permission) */
+  metadataStoragePermitted: boolean;
+  /** Per-facet permission model from the provider connector. */
+  permissions: {
+    officialApiAuthorisation: string;
+    metadataStorage: string;
+    aiProcessing: string;
+    distribution: string;
+  };
   /** Per-field provenance (matches the server contract). */
   provenance: {
     title: string;
@@ -323,9 +333,16 @@ export async function readCoursePage(
       syllabusFound: boolean;
       url: string;
       retrievalMethod: string;
+      retrievalMechanism: string;
       retrievedAt: string | null;
       aiProcessingPermitted: boolean;
       dataUsePermission: string;
+      permissions: {
+        officialApiAuthorisation: string;
+        metadataStorage: string;
+        aiProcessing: string;
+        distribution: string;
+      };
     };
   };
 
@@ -415,9 +432,12 @@ export async function readCoursePage(
       url: content.url,
       language,
       retrievalMethod: content.retrievalMethod,
+      retrievalMechanism: content.retrievalMechanism,
       retrievedAt: content.retrievedAt,
       aiProcessingPermitted: content.aiProcessingPermitted,
       dataUsePermission: content.dataUsePermission,
+      metadataStoragePermitted: content.permissions.metadataStorage === 'granted',
+      permissions: content.permissions,
       provenance: {
         title: content.title.provenance,
         description: content.description.provenance,

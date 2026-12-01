@@ -54,6 +54,13 @@ export type ExtractionInput = {
   onSectionProgress?: (progress: { section: number; total: number }) => void;
   /** Optional notification when a transient failure is being retried. */
   onRetry?: (info: { attempt: number; category: string; delayMs: number }) => void;
+  /**
+   * Provider permission claim for API-derived content (PART C): when the text
+   * came from a provider connector, the caller passes the provider's
+   * ai-processing permission. A false/restricted value REJECTS the request
+   * server-side — user consent cannot override it.
+   */
+  sourceAiPermission?: { provider: string; aiProcessingPermitted: boolean };
 };
 
 export type Availability = {
@@ -156,6 +163,19 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
     throw new AiError(
       'APPCHECK_FAILED',
       'AI structuring is not available right now. You can enter the course manually.',
+    );
+  }
+
+  // Provider permission gate (server-side, PART C): API-derived content from
+  // a provider that has not permitted AI processing is rejected here —
+  // independently of user consent.
+  if (
+    input.sourceAiPermission &&
+    !input.sourceAiPermission.aiProcessingPermitted
+  ) {
+    throw new AiError(
+      'AI_SERVER_ERROR',
+      `AI structuring of ${input.sourceAiPermission.provider} content is not permitted yet. You can still save the course and enter your own notes or an authorised outline for structuring.`,
     );
   }
 

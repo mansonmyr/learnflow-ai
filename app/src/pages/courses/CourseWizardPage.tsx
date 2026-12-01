@@ -68,6 +68,9 @@ export default function CourseWizardPage() {
   const [readerResult, setReaderResult] = useState<ReaderResult | null>(null);
   const [readerStage, setReaderStage] = useState<string | null>(null);
   const [readerBusy, setReaderBusy] = useState(false);
+  // Provider-level AI permission for API-derived content (PART C): user
+  // consent cannot override a false value.
+  const [providerAiBlocked, setProviderAiBlocked] = useState<string | null>(null);
 
   // PDF state (stage 1) — progress is managed inside SourceStage
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
@@ -226,6 +229,16 @@ export default function CourseWizardPage() {
 
   const runAi = async () => {
     if (!aiConsent || aiState === 'running') return; // duplicate-submission guard
+
+    // Provider permission gate (PART C): a provider that has not permitted AI
+    // processing of its API-derived content blocks structuring REGARDLESS of
+    // user consent. The consent checkbox is about the user's own rights over
+    // THEIR material; it cannot license the provider's data.
+    if (providerAiBlocked) {
+      setAiState('error');
+      setAiError(providerAiBlocked);
+      return;
+    }
     setAiState('running');
     setAiError(null);
     setAiProgress({ stage: 'Reading course material', done: 0, total: null });
@@ -233,6 +246,13 @@ export default function CourseWizardPage() {
       const proposed = await extractCourseDraft({
         text: aiText,
         userConsent: true,
+        // Provider permission claim for API-derived material (PART C)
+        sourceAiPermission: readerResult?.ok
+          ? {
+              provider: readerResult.metadata.provider ?? 'this provider',
+              aiProcessingPermitted: readerResult.metadata.aiProcessingPermitted,
+            }
+          : undefined,
         onSectionProgress: ({ section, total }) => {
           setAiProgress({ stage: 'Structuring modules and topics', done: section, total });
         },
@@ -281,6 +301,16 @@ export default function CourseWizardPage() {
                 sessionStorage.setItem('learnflow-intake-text', text);
                 setAiText(text);
                 setAiState('offer');
+                // If this material was API-derived from a provider whose AI
+                // permission is false, set the block message (consent cannot
+                // override). User-typed material passes its own source check.
+                if (readerResult?.ok === true && !readerResult.metadata.aiProcessingPermitted) {
+                  setProviderAiBlocked(
+                    'AI structuring of metadata retrieved from this provider is not permitted yet. You can still save the course and enter your own notes or an authorised outline for structuring.',
+                  );
+                } else {
+                  setProviderAiBlocked(null);
+                }
                 updateDraft({
                   sourceType: urlProvider ? 'url_reference' : 'pasted_text',
                 });
@@ -692,18 +722,79 @@ function UrlImportStage({
     setRecognition(recogniseCourseUrl(urlInput.trim()));
   };
 
-  // Successful recognition → assisted-import panel (never a dead end).
+  // Read Course Page: clear stale recognition so the genuine retrieval
+  // status is what the user sees next.
+  const handleRead = () => {
+    setRecognition(null);
+    onReadPage();
+  };
+
+  // Successful reader result ALWAYS takes precedence over the
+  // recognition-fallback panel (PART A: stale recognition must never
+  // hide genuine retrieval results).
+  if (readerResult?.ok) {
+    return (
+      <div className="source-panel">
+        <ReaderResultPanel
+          result={readerResult}
+          onUrlSaved={onUrlSaved}
+          setPasteText={setPasteText}
+          onPasteContinue={onPasteContinue}
+        />
+      </div>
+    );
+  }
+
+  // Reader failure: show the actual error (auth, API, network) with the
+  // link-saving fallback — also ahead of the recognition panel.
+  if (readerResult && !readerResult.ok) {
+    return (
+      <div className="source-panel">
+        <div className="state state-notice" role="status">
+          <p>{readerResult.message}</p>
+          <div className="wizard-inline-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={readerBusy}
+              onClick={() => onUrlSaved(urlInput.trim())}
+            >
+              Save link & continue →
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={readerBusy}
+              onClick={onReadPage}
+            >
+              Try reading again
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Successful recognition (no reader result yet) → assisted-import panel.
   if (recognition?.ok) {
     return (
       <div className="source-panel">
         <div className="state state-notice" role="status">
           <p>
             <strong>{recognition.providerLabel} course recognised.</strong>{' '}
-            Automatic course details are unavailable for this provider (the
-            platform prohibits automated access and offers no authorised API
-            for this use). Open the course page and enter the details yourself
-            — you can structure them with AI below.
+            You can try reading the course page automatically, or enter the
+            details yourself below.
           </p>
+          <div className="wizard-inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={readerBusy}
+              onClick={handleRead}
+            >
+              {readerBusy ? 'Reading…' : 'Read Course Page'}
+            </button>
+          </div>
         </div>
         <div className="review-row">
           <dt>Course link</dt>
@@ -819,7 +910,7 @@ function UrlImportStage({
           type="button"
           className="btn btn-primary"
           disabled={urlInput.trim().length === 0 || readerBusy}
-          onClick={onReadPage}
+          onClick={handleRead}
         >
           {readerBusy ? 'Reading…' : 'Read Course Page'}
         </button>
@@ -838,21 +929,6 @@ function UrlImportStage({
           <p><strong>{readerStage}</strong></p>
           <p className="muted">Actual retrieval stage — no estimate.</p>
         </div>
-      )}
-
-      {readerResult && !readerResult.ok && (
-        <div className="state state-notice" role="status">
-          <p>{readerResult.message}</p>
-          <div className="wizard-inline-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => onUrlSaved(urlInput.trim())}>
-              Save link & continue →
-            </button>
-          </div>
-        </div>
-      )}
-
-      {readerResult && readerResult.ok && (
-        <ReaderResultPanel result={readerResult} onUrlSaved={onUrlSaved} setPasteText={setPasteText} onPasteContinue={onPasteContinue} />
       )}
 
       {recognition && !recognition.ok && !readerResult && (
@@ -930,8 +1006,17 @@ function ReaderResultPanel({
         </p>
         {!metadata.aiProcessingPermitted && (
           <p className="form-notice" role="note">
-            The retrieved metadata can be saved, but AI structuring requires you to
-            confirm you are authorised to process this course's content.
+            AI structuring of content retrieved from this provider is not
+            permitted yet. You can still save the course link and enter your
+            own notes or an authorised outline for structuring.
+          </p>
+        )}
+        {!metadata.metadataStoragePermitted && (
+          <p className="form-notice" role="note">
+            Storing this provider's retrieved metadata in LearnFlow is not yet
+            confirmed as permitted. The course link is saved and you can enter
+            the details yourself — the retrieved preview is shown for
+            reference only and is not stored.
           </p>
         )}
       </div>
@@ -1028,22 +1113,36 @@ function ReaderResultPanel({
         >
           Open Course Page ↗
         </a>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={structuredMaterial.length === 0}
-          onClick={() => {
-            // Pass the reviewed structured material to the standard AI
-            // structuring flow. The AI-permission notice above plus the
-            // consent checkbox in the AI panel are the explicit gates.
-            const material = `${editedTitle}\n\n${editedDescription}\n\n${structuredMaterial.join('\n')}`;
-            onUrlSaved(metadata.url);
-            setPasteText(material);
-            onPasteContinue(material);
-          }}
-        >
-          Structure with AI from this content →
-        </button>
+        {metadata.aiProcessingPermitted && metadata.metadataStoragePermitted ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={structuredMaterial.length === 0}
+            onClick={() => {
+              // AI + storage both permitted: pass the reviewed material to
+              // the standard structuring flow.
+              const material = `${editedTitle}\n\n${editedDescription}\n\n${structuredMaterial.join('\n')}`;
+              onUrlSaved(metadata.url);
+              setPasteText(material);
+              onPasteContinue(material);
+            }}
+          >
+            Structure with AI from this content →
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              // Storage/AI not permitted for API-derived fields: save only
+              // the link; the user enters their own authorised material.
+              onUrlSaved(metadata.url);
+              onPasteContinue('');
+            }}
+          >
+            Save link & add my own course details →
+          </button>
+        )}
         <button type="button" className="btn btn-ghost" onClick={() => onUrlSaved(metadata.url)}>
           Save link & enter manually →
         </button>

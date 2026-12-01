@@ -37,6 +37,28 @@ export type DataUsePermission =
   | 'user_entered'
   | 'unverified';
 
+/**
+ * Permission facets (PART B): retrieval mechanism, technical availability and
+ * each permission dimension are modelled separately so nothing is conflated.
+ */
+export type RetrievalMechanism = 'official_api' | 'public_page_reader' | 'user_provided' | 'none';
+
+export type PermissionStatus =
+  | 'granted' // verified in writing / official docs
+  | 'unverified' // not established — the honest default
+  | 'restricted'; // explicitly not permitted
+
+export type ProviderPermissions = {
+  /** Was the retrieval performed via a documented, authorised API? */
+  officialApiAuthorisation: PermissionStatus;
+  /** May retrieved metadata be stored in LearnFlow (Firestore)? */
+  metadataStorage: PermissionStatus;
+  /** May stored/retrieved content be sent to Gemini for structuring? */
+  aiProcessing: PermissionStatus;
+  /** May LearnFlow (a distributable app) redistribute this metadata? */
+  distribution: PermissionStatus;
+};
+
 export type RetrievalMethod =
   | 'official_api'
   | 'public_page_reader'
@@ -67,11 +89,15 @@ export type UnifiedCourseMetadata = {
   sourceUrl: string;
   sourceProvider: string | null;
   retrievalMethod: RetrievalMethod;
+  /** Technical retrieval mechanism used (distinct from authorisation). */
+  retrievalMechanism: RetrievalMechanism;
   retrievedAt: string | null; // ISO timestamp
   /** Whether the source's terms permit AI structuring of this content. */
   aiProcessingPermitted: boolean;
   /** Top-level permission summary (fields may differ individually). */
   dataUsePermission: DataUsePermission;
+  /** Per-facet permission model (PART B). */
+  permissions: ProviderPermissions;
 };
 
 export function emptyUnifiedMetadata(url: string): UnifiedCourseMetadata {
@@ -88,9 +114,16 @@ export function emptyUnifiedMetadata(url: string): UnifiedCourseMetadata {
     sourceUrl: url,
     sourceProvider: null,
     retrievalMethod: 'none',
+    retrievalMechanism: 'none',
     retrievedAt: null,
     aiProcessingPermitted: false,
     dataUsePermission: 'unverified',
+    permissions: {
+      officialApiAuthorisation: 'unverified',
+      metadataStorage: 'unverified',
+      aiProcessing: 'unverified',
+      distribution: 'unverified',
+    },
   };
 }
 
@@ -307,8 +340,16 @@ async function fetchMicrosoftLearn(
 
   meta.retrievalMethod = 'official_api';
   meta.retrievedAt = new Date().toISOString();
-  meta.aiProcessingPermitted = true; // metadata via official API; catalogue data
+  // The Learn Platform API is officially documented and app-only access is
+  // the documented model — retrieval + metadata use are confirmed.
+  meta.aiProcessingPermitted = true;
   meta.dataUsePermission = 'confirmed_api';
+  meta.permissions = {
+    officialApiAuthorisation: 'granted', // documented public API
+    metadataStorage: 'granted', // catalogue metadata use
+    aiProcessing: 'granted', // catalogue metadata, not lesson content
+    distribution: 'unverified', // redistribution terms not reviewed
+  };
   return meta;
 }
 
@@ -413,7 +454,8 @@ async function fetchCoursera(_url: URL, courseId: string): Promise<UnifiedCourse
   if (!course) throw new Error('COURSERA_NOT_FOUND');
 
   const meta = emptyUnifiedMetadata(`https://www.coursera.org/learn/${courseId}`);
-  const api: Provenance = 'permitted_public_metadata';
+  // Fields retrieved from an undocumented-authorisation endpoint: unverified.
+  const api: Provenance = 'unverified';
   meta.title = { value: course.name ?? null, provenance: api };
   meta.description = { value: course.description ?? null, provenance: api };
   meta.language = {
@@ -428,15 +470,21 @@ async function fetchCoursera(_url: URL, courseId: string): Promise<UnifiedCourse
     provenance: api,
   };
   meta.sourceProvider = 'Coursera';
-  meta.retrievalMethod = 'official_api';
+  // Retrieval used the catalogue endpoints (technical mechanism), but the
+  // facets stay UNVERIFIED: first-party documentation of these endpoints as
+  // an authorised API is unconfirmed, and Developer Program terms have not
+  // been accepted. Nothing is labelled 'permitted' or 'confirmed' until
+  // written permission exists.
+  meta.retrievalMethod = 'official_api'; // mechanism only
   meta.retrievedAt = new Date().toISOString();
-  // Catalogue API access is open, but downstream AI structuring requires
-  // acceptance of the Developer Program Agreement — unconfirmed here.
-  // Provenance is 'permitted_public_metadata' (not confirmed_api) because
-  // first-party documentation of these endpoints as an authorised API is
-  // unverified.
   meta.aiProcessingPermitted = false;
-  meta.dataUsePermission = 'permitted_public_metadata';
+  meta.dataUsePermission = 'unverified';
+  meta.permissions = {
+    officialApiAuthorisation: 'unverified',
+    metadataStorage: 'unverified',
+    aiProcessing: 'restricted', // ToS: no TDM without written consent
+    distribution: 'unverified',
+  };
 
   // Partner (institution) and instructor names via detail endpoints.
   if (course.partnerIds?.[0]) {
