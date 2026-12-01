@@ -17,6 +17,7 @@ import {
   CustomProvider,
   initializeAppCheck,
   ReCaptchaEnterpriseProvider,
+  type AppCheck,
 } from 'firebase/app-check';
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
@@ -29,6 +30,8 @@ export type FirebaseServices = {
   auth: Auth;
   db: Firestore;
   appCheckEnabled: boolean;
+  /** Initialised App Check instance — use getToken() for custom backends. */
+  appCheck: AppCheck | null;
 };
 
 let services: FirebaseServices | null = null;
@@ -50,8 +53,9 @@ export function getFirebaseServices(): FirebaseServices {
   const app = getApps().length > 0 ? getApp() : initializeApp(config);
 
   let appCheckEnabled = false;
+  let appCheckInstance: AppCheck | null = null;
   if (config.appCheckSiteKey) {
-    initializeAppCheck(app, {
+    appCheckInstance = initializeAppCheck(app, {
       provider: new ReCaptchaEnterpriseProvider(config.appCheckSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
@@ -61,7 +65,7 @@ export function getFirebaseServices(): FirebaseServices {
     // (firebaseappcheck.googleapis.com exchangeDebugToken) ourselves and
     // surface the resulting short-lived token through a CustomProvider.
     const debugToken = config.appCheckDebugToken;
-    initializeAppCheck(app, {
+    appCheckInstance = initializeAppCheck(app, {
       provider: new CustomProvider({
         getToken: async () => {
           try {
@@ -99,7 +103,13 @@ export function getFirebaseServices(): FirebaseServices {
   const auth = getAuth(app);
   const db = getFirestore(app);
 
-  services = { app, auth, db, appCheckEnabled };
+  services = {
+    app,
+    auth,
+    db,
+    appCheckEnabled,
+    appCheck: appCheckInstance,
+  };
   return services;
 }
 

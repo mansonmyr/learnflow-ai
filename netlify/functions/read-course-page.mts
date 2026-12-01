@@ -129,57 +129,78 @@ const PRIVATE_HOSTNAMES = [
 ];
 
 export function isPrivateAddress(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+
   if (PRIVATE_HOSTNAMES.includes(host)) return true;
 
-  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  // IPv4 (including IPv4-mapped/compatible IPv6 forms — both the dotted
+  // ::ffff:10.0.0.5 form and URL-normalised hex ::ffff:a00:5)
+  const mapped =
+    host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i) ??
+    host.match(/^::(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i) ??
+    host.match(/^::ffff:([0-9a-f]{1,4})(?::([0-9a-f]{1,4}))?$/i);
+  let effective = mapped ? mapped[1] : host;
+  // Hex form ::ffff:a00:5 -> convert the last two groups to dotted decimal.
+  if (mapped && mapped[2] !== undefined && !effective.includes('.')) {
+    const hi = parseInt(mapped[1], 16);
+    const lo = parseInt(mapped[2], 16);
+    effective = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
+  const ipv4 = effective.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
-    const [a, b, c] = [Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3])];
-    const d = Number(ipv4[4]);
-    const parts = [a, b, c, d];
+    const parts = ipv4.slice(1).map(Number);
     if (parts.some((p) => p > 255)) return true;
+    const [a, b] = parts;
     return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      // multicast + reserved
-      a >= 224
+      a === 0 || // "this network"
+      a === 10 || // private
+      a === 127 || // loopback
+      (a === 100 && b >= 64 && b <= 127) || // CGNAT
+      (a === 169 && b === 254) || // link-local
+      (a === 172 && b >= 16 && b <= 31) || // private
+      (a === 192 && b === 168) || // private
+      (a === 192 && b === 0 && parts[2] === 2) || // benchmarking
+      (a === 198 && (b === 18 || b === 19)) || // benchmarking
+      (a === 198 && b === 51 && parts[2] === 100) || // documentation
+      (a === 203 && b === 0 && parts[2] === 113) || // documentation
+      a >= 224 // multicast + reserved
     );
   }
 
-  // IPv6: loopback, ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
+  // IPv6: loopback, unspecified, ULA fc00::/7, link-local fe80::/10,
+  // multicast ff00::/8, documentation 2001:db8::/32
   if (host.includes(':')) {
-    const clean = host.replace(/%.*$/, '');
     return (
-      clean === '::' ||
-      clean === '::1' ||
-      /^f[cd]/i.test(clean) ||
-      /^fe[89ab]/i.test(clean) ||
-      /^ff/i.test(clean)
+      host === '::' ||
+      host === '::1' ||
+      /^f[cd]/i.test(host) ||
+      /^fe[89ab]/i.test(host) ||
+      /^ff/i.test(host) ||
+      /^2001:db8:/i.test(host)
     );
   }
   return false;
 }
 
-function validateUrl(raw: string): { ok: true; url: URL } | { ok: false; message: string } {
+/** Destination restrictions enforced before any connection. */
+export function validateDestination(
+  raw: string,
+): { ok: true; url: URL } | { ok: false; message: string } {
   let parsed: URL;
   try {
     parsed = new URL(raw.trim());
   } catch {
     return { ok: false, message: 'Please provide a valid URL.' };
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { ok: false, message: 'Only http and https URLs are supported.' };
+  // HTTPS only; port restricted to 443 (default).
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, message: 'Only https URLs are supported.' };
+  }
+  if (parsed.port && parsed.port !== '443') {
+    return { ok: false, message: 'Only port 443 is permitted.' };
   }
   if (parsed.username || parsed.password) {
     return { ok: false, message: 'URLs with embedded credentials are rejected.' };
-  }
-  if (parsed.port && ['22', '23', '25', '445', '3306', '5432', '6379', '9200'].includes(parsed.port)) {
-    return { ok: false, message: 'That destination port is not permitted.' };
   }
   if (isPrivateAddress(parsed.hostname)) {
     return { ok: false, message: 'That address points at a private network and is blocked.' };
@@ -187,19 +208,222 @@ function validateUrl(raw: string): { ok: true; url: URL } | { ok: false; message
   return { ok: true, url: parsed };
 }
 
-/** Resolve DNS and validate every returned address (DNS rebinding defence). */
-async function resolveAndValidate(hostname: string): Promise<string | null> {
+/**
+ * Resolve DNS and validate EVERY returned address. Returns the selected
+ * public address for the pinned connection, or null when all addresses are
+ * unsafe or resolution fails.
+ */
+async function resolveValidatedAddress(hostname: string): Promise<string | null> {
   const dns = await import('node:dns/promises');
   try {
     const addresses = await dns.lookup(hostname, { all: true, verbatim: true });
-    for (const { address } of addresses) {
-      if (isPrivateAddress(address)) return null;
-    }
-    // Return the first address so the fetch is pinned to the validated IP,
-    // mitigating DNS rebinding between validation and connection.
-    return addresses[0]?.address ?? null;
+    const usable = addresses.find((a) => !isPrivateAddress(a.address));
+    return usable?.address ?? null;
   } catch {
     return null;
+  }
+}
+
+interface SafeGetResult {
+  status: number;
+  location?: string;
+  html?: string;
+  contentType?: string;
+  finalUrl?: string;
+}
+
+/**
+ * Single SSRF-safe HTTPS GET transport used for EVERY external request
+ * (course pages and robots.txt alike).
+ *
+ * DNS pinning: the hostname is resolved once, every address is validated,
+ * and the request connects to the validated IP via the `lookup` option —
+ * so no second DNS lookup can swap the address between validation and
+ * connection. The original hostname is preserved for TLS SNI and the
+ * HTTP Host header (Node does this automatically when connecting by IP
+ * with a `host` header override via the url option's hostname).
+ */
+function safeGet(
+  target: URL,
+  pinnedIp: string,
+  options: { maxBytes: number; timeoutMs: number },
+): Promise<SafeGetResult> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const https = require('node:https') as typeof import('node:https');
+    const timer = setTimeout(() => {
+      req.destroy(new Error('timeout'));
+    }, options.timeoutMs);
+
+    let received = 0;
+    const chunks: Buffer[] = [];
+
+    // `lookup` pins DNS: Node calls OUR function instead of resolving again.
+    const req = https.request(
+      {
+        ...( {
+        method: 'GET',
+        host: target.hostname,
+        // Connect to the validated IP while keeping SNI/Host correct:
+        servername: target.hostname,
+        ...(target.port ? { port: Number(target.port) } : {}),
+        path: `${target.pathname}${target.search}`,
+        headers: { Host: target.host, 'User-Agent': FETCH_USER_AGENT, Accept: 'text/html, application/xhtml+xml, text/plain' },
+        } as unknown as import('node:https').RequestOptions),
+        lookup: (
+          _hostname: string,
+          _options: unknown,
+          callback: (err: NodeJS.ErrnoException | null, address?: string, family?: number) => void,
+        ) => {
+          // Return ONLY the validated address — a rebinding change is ignored.
+          callback(null, pinnedIp, pinnedIp.includes(':') ? 6 : 4);
+        },
+      } as unknown as import('node:https').RequestOptions & { lookup: unknown },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if ([301, 302, 303, 307, 308].includes(status)) {
+          const location = res.headers.location;
+          res.resume();
+          clearTimeout(timer);
+          resolvePromise({ status, location });
+          return;
+        }
+        res.on('data', (chunk: Buffer) => {
+          received += chunk.length;
+          if (received > options.maxBytes) {
+            req.destroy();
+            clearTimeout(timer);
+            rejectPromise(Object.assign(new Error('response_too_large'), { code: 'LF_TOO_LARGE' }));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          clearTimeout(timer);
+          resolvePromise({
+            status,
+            html: Buffer.concat(chunks).toString('utf8'),
+            contentType: String(res.headers['content-type'] ?? ''),
+            finalUrl: target.toString(),
+          });
+        });
+        res.on('error', (err) => {
+          clearTimeout(timer);
+          rejectPromise(err);
+        });
+      },
+    );
+    req.on('error', (err) => {
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+    req.end();
+  });
+}
+
+/** Perform a safe GET with redirects, each hop DNS-pinned and revalidated. */
+async function safeGetWithRedirects(
+  startUrl: URL,
+): Promise<
+  | { ok: true; html: string; contentType: string; finalUrl: string }
+  | { ok: false; outcome: ReaderOutcome; message: string; httpStatus?: number }
+> {
+  let current = startUrl;
+  let redirects = 0;
+  const started = Date.now();
+
+  for (;;) {
+    if (Date.now() - started > TOTAL_TIMEOUT_MS) {
+      return { ok: false, outcome: 'timeout', message: 'The site took too long to respond.' };
+    }
+
+    // Re-validate each destination (first hop included).
+    const validated = validateDestination(current.toString());
+    if (!validated.ok) {
+      return {
+        ok: false,
+        outcome: redirects > 0 ? 'redirect_rejected' : 'network_error',
+        message: validated.message,
+      };
+    }
+
+    // DNS pinning for this hop.
+    const pinnedIp = await resolveValidatedAddress(validated.url.hostname);
+    if (!pinnedIp) {
+      return {
+        ok: false,
+        outcome: 'network_error',
+        message: 'The site address could not be resolved to a public server.',
+      };
+    }
+
+    let result: SafeGetResult;
+    try {
+      result = await safeGet(validated.url, pinnedIp, {
+        maxBytes: MAX_RESPONSE_BYTES,
+        timeoutMs: 8_000,
+      });
+    } catch (error) {
+      const err = error as Error & { code?: string };
+      if (err.code === 'LF_TOO_LARGE') {
+        return { ok: false, outcome: 'response_too_large', message: 'That page is too large to read here.' };
+      }
+      if (err.message === 'timeout') {
+        return { ok: false, outcome: 'timeout', message: 'The site took too long to respond.' };
+      }
+      return {
+        ok: false,
+        outcome: 'network_error',
+        message: 'LearnFlow could not reach the course website. Your course link remains saved.',
+      };
+    }
+
+    if ([301, 302, 303, 307, 308].includes(result.status)) {
+      if (!result.location) {
+        return { ok: false, outcome: 'network_error', message: 'The site returned an invalid redirect.' };
+      }
+      redirects += 1;
+      if (redirects > MAX_REDIRECTS) {
+        return { ok: false, outcome: 'redirect_rejected', message: 'Too many redirects (more than 3).' };
+      }
+      current = new URL(result.location, current);
+      continue;
+    }
+
+    if (result.status === 401 || result.status === 403) {
+      return {
+        ok: false,
+        outcome: result.status === 401 ? 'authentication_required' : 'http_forbidden',
+        httpStatus: result.status,
+        message:
+          result.status === 401
+            ? 'This page requires sign-in on the provider site.'
+            : 'The site refused this request (HTTP 403).',
+      };
+    }
+    if (result.status === 429) {
+      return { ok: false, outcome: 'rate_limited', httpStatus: 429, message: 'The site is rate-limiting requests. Try again later.' };
+    }
+    if (result.status === 404) {
+      return { ok: false, outcome: 'not_found', httpStatus: 404, message: 'That page does not exist (HTTP 404).' };
+    }
+    if (result.status >= 500) {
+      return { ok: false, outcome: 'network_error', httpStatus: result.status, message: 'The site returned a server error.' };
+    }
+    if (result.status < 200 || result.status >= 300) {
+      return { ok: false, outcome: 'network_error', httpStatus: result.status, message: `The site returned HTTP ${result.status}.` };
+    }
+
+    const contentType = result.contentType ?? '';
+    if (
+      !contentType.includes('text/html') &&
+      !contentType.includes('application/xhtml') &&
+      !contentType.includes('text/plain') &&
+      !contentType.includes('application/json')
+    ) {
+      return { ok: false, outcome: 'invalid_content_type', httpStatus: result.status, message: 'That address did not return a web page.' };
+    }
+
+    return { ok: true, html: result.html ?? '', contentType, finalUrl: current.toString() };
   }
 }
 
@@ -223,9 +447,7 @@ async function verifyCaller(request: Request): Promise<{ uid: string } | { error
   const authHeader = request.headers.get('authorization') ?? '';
   const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
   if (!idToken) {
-    return {
-      error: unauthorized('Missing authentication token.'),
-    };
+    return { error: unauthorized('Missing authentication token.') };
   }
   if (!ensureAdmin()) {
     return {
@@ -236,26 +458,17 @@ async function verifyCaller(request: Request): Promise<{ uid: string } | { error
   }
   try {
     const decoded = await getAuth().verifyIdToken(idToken);
-    // App Check verification (required — matches the frontend integration).
     const appCheckToken = request.headers.get('x-firebase-appcheck') ?? '';
     if (!appCheckToken) {
       return {
-        error: {
-          ok: false,
-          outcome: 'appcheck_failed',
-          message: 'App Check attestation missing.',
-        },
+        error: { ok: false, outcome: 'appcheck_failed', message: 'App Check attestation missing.' },
       };
     }
     try {
       await getAppCheck().verifyToken(appCheckToken);
     } catch {
       return {
-        error: {
-          ok: false,
-          outcome: 'appcheck_failed',
-          message: 'App Check verification failed for this request.',
-        },
+        error: { ok: false, outcome: 'appcheck_failed', message: 'App Check verification failed for this request.' },
       };
     }
     return { uid: decoded.uid };
@@ -272,9 +485,7 @@ function serverError(message: string): ReaderResponse {
   return { ok: false, outcome: 'network_error', message };
 }
 
-// ---------------------------------------------------------------- robots
-
-/** Minimal robots.txt check for the retrieval host (disallow-all respected). */
+/** Minimal robots.txt check via the SSRF-safe transport (disallow-all respected). */
 const robotsCache = new Map<string, { disallowAll: boolean; fetchedAt: number }>();
 
 async function isRobotsDisallowed(url: URL): Promise<boolean> {
@@ -285,25 +496,23 @@ async function isRobotsDisallowed(url: URL): Promise<boolean> {
 
   let disallowAll = false;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const robots = await fetch(`${origin}/robots.txt`, {
-      signal: controller.signal,
-      headers: { 'User-Agent': FETCH_USER_AGENT },
-      redirect: 'manual',
-    });
-    clearTimeout(timer);
-    if (robots.ok) {
-      const text = (await robots.text()).slice(0, 50_000);
-      // Treat "Disallow: /" for an unconstrained user-agent as disallow-all.
-      const inStarGroup = text
+    const validated = validateDestination(`${origin}/robots.txt`);
+    if (!validated.ok) return false;
+    const pinnedIp = await resolveValidatedAddress(validated.url.hostname);
+    if (!pinnedIp) return false;
+
+    const result = await safeGet(validated.url, pinnedIp, { maxBytes: 50_000, timeoutMs: 5_000 });
+    if ('html' in result && result.status === 200 && result.html) {
+      disallowAll = result.html
         .split(/(?=User-agent:)/i)
-        .some((group) => /User-agent:\s*\*/i.test(group.split('\n')[0]) && /Disallow:\s*\/\s*$/im.test(group));
-      disallowAll = inStarGroup;
+        .some(
+          (group) =>
+            /User-agent:\s*\*/i.test(group.split('\n')[0]) &&
+            /Disallow:\s*\/\s*$/im.test(group),
+        );
     }
   } catch {
-    // Unreachable robots.txt: fall through as allowed (page fetch itself
-    // will report the real outcome).
+    // Unreachable robots.txt: the page fetch itself will report the outcome.
     disallowAll = false;
   }
   robotsCache.set(origin, { disallowAll, fetchedAt: now });
@@ -341,16 +550,20 @@ function getCached(key: string): ReaderResponse | null {
 }
 
 function setCached(key: string, response: ReaderResponse) {
-  responseCache.set(key, {
-    response,
-    expiresAt: Date.now() + READER_CACHE_TTL_MS,
-  });
+  responseCache.set(key, { response, expiresAt: Date.now() + READER_CACHE_TTL_MS });
   if (responseCache.size > 200) {
     const oldest = [...responseCache.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0];
     if (oldest) responseCache.delete(oldest[0]);
   }
 }
 
+/**
+ * BEST-EFFORT per-user rate limit, local to this function instance.
+ * NOT a guaranteed global quota: Netlify instances are independent, so
+ * concurrent instances each keep their own window. Documented limitation —
+ * production enforcement would need a shared store (e.g. Firestore
+ * counters), which is deliberately not introduced here.
+ */
 function checkRateLimit(uid: string): boolean {
   const now = Date.now();
   const entry = rateWindow.get(uid);
@@ -361,128 +574,6 @@ function checkRateLimit(uid: string): boolean {
   if (entry.count >= RATE_LIMIT_PER_USER) return false;
   entry.count += 1;
   return true;
-}
-
-// ---------------------------------------------------------------- fetch
-
-async function fetchWithLimits(
-  target: URL,
-): Promise<{ status: number; html: string; contentType: string; finalUrl: string } | ReaderResponse> {
-  // DNS validation before connection (rebinding defence).
-  const pinnedIp = await resolveAndValidate(target.hostname);
-  if (!pinnedIp) {
-    return {
-      ok: false,
-      outcome: 'network_error',
-      message: 'The site address could not be resolved to a public server.',
-    };
-  }
-
-  const started = Date.now();
-  let current = target;
-  let redirects = 0;
-
-  for (;;) {
-    // Re-validate every redirect destination.
-    if (redirects > 0) {
-      const revalidated = validateUrl(current.toString());
-      if (!revalidated.ok) return { ok: false, outcome: 'redirect_rejected', message: revalidated.message };
-      if (isPrivateAddress(current.hostname)) {
-        return {
-          ok: false,
-          outcome: 'redirect_rejected',
-          message: 'A redirect pointed at a private network and was blocked.',
-        };
-      }
-      const pinned = await resolveAndValidate(current.hostname);
-      if (!pinned) {
-        return { ok: false, outcome: 'redirect_rejected', message: 'A redirect target could not be validated.' };
-      }
-    }
-
-    if (Date.now() - started > TOTAL_TIMEOUT_MS) {
-      return { ok: false, outcome: 'timeout', message: 'The site took too long to respond.' };
-    }
-
-    const response = await fetch(current.toString(), {
-      redirect: 'manual',
-      signal: AbortSignal.timeout(6_000),
-      headers: { 'User-Agent': FETCH_USER_AGENT, Accept: 'text/html, application/xhtml+xml' },
-    });
-
-    // Redirect handling: max 3, revalidated each hop.
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location');
-      if (!location) {
-        return { ok: false, outcome: 'network_error', message: 'The site returned an invalid redirect.' };
-      }
-      redirects += 1;
-      if (redirects > MAX_REDIRECTS) {
-        return { ok: false, outcome: 'redirect_rejected', message: 'Too many redirects (more than 3).' };
-      }
-      current = new URL(location, current);
-      continue;
-    }
-
-    if (response.status === 401 || response.status === 403) {
-      return {
-        ok: false,
-        outcome: response.status === 401 ? 'authentication_required' : 'http_forbidden',
-        httpStatus: response.status,
-        message:
-          response.status === 401
-            ? 'This page requires sign-in on the provider site.'
-            : 'The site refused this request (HTTP 403).',
-      };
-    }
-    if (response.status === 429) {
-      return { ok: false, outcome: 'rate_limited', httpStatus: 429, message: 'The site is rate-limiting requests. Try again later.' };
-    }
-    if (response.status === 404) {
-      return { ok: false, outcome: 'not_found', httpStatus: 404, message: 'That page does not exist (HTTP 404).' };
-    }
-    if (response.status >= 500) {
-      return { ok: false, outcome: 'network_error', httpStatus: response.status, message: 'The site returned a server error.' };
-    }
-    if (!response.ok) {
-      return { ok: false, outcome: 'network_error', httpStatus: response.status, message: `The site returned HTTP ${response.status}.` };
-    }
-
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!contentType.includes('text/html') && !contentType.includes('application/xhtml') && !contentType.includes('text/plain') && !contentType.includes('application/json')) {
-      return { ok: false, outcome: 'invalid_content_type', httpStatus: response.status, message: 'That address did not return a web page.' };
-    }
-
-    // Stream with a size cap.
-    const reader = response.body?.getReader();
-    if (!reader) {
-      return { ok: false, outcome: 'network_error', message: 'The response body could not be read.' };
-    }
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      received += value.length;
-      if (received > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
-        return { ok: false, outcome: 'response_too_large', message: 'That page is too large to read here.' };
-      }
-      chunks.push(value);
-    }
-    const merged = new Uint8Array(received);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return {
-      status: response.status,
-      html: new TextDecoder().decode(merged),
-      contentType,
-      finalUrl: current.toString(),
-    };
-  }
 }
 
 // ---------------------------------------------------------------- handler
@@ -498,21 +589,7 @@ export default async function handler(request: Request): Promise<Response> {
     return json({ ok: false, outcome: 'invalid_request', message: 'POST required.' }, 405);
   }
 
-  // 1. Verify the caller.
-  const caller = await verifyCaller(request);
-  if ('error' in caller) return json(caller.error, caller.error.outcome === 'appcheck_failed' ? 403 : 401);
-  const { uid } = caller;
-
-  // 2. Rate limit per user (duplicate-submission guard).
-  if (!checkRateLimit(uid)) {
-    return json({
-      ok: false,
-      outcome: 'rate_limited',
-      message: 'Too many page reads in the last hour. Please try again later.',
-    });
-  }
-
-  // 3. Parse the request.
+  // 1. Parse the request.
   let submittedUrl = '';
   try {
     const body = (await request.json()) as { url?: string };
@@ -524,8 +601,9 @@ export default async function handler(request: Request): Promise<Response> {
     return json({ ok: false, outcome: 'invalid_request', message: 'A course URL is required.' }, 400);
   }
 
-  // 4. Validate + classify the destination.
-  const validated = validateUrl(submittedUrl);
+  // 2. Destination validation + provider policy BEFORE auth: cheap local
+  // checks that leak nothing and give immediate accurate feedback.
+  const validated = validateDestination(submittedUrl);
   if (!validated.ok) {
     return json({ ok: false, outcome: 'invalid_request', message: validated.message }, 400);
   }
@@ -536,6 +614,20 @@ export default async function handler(request: Request): Promise<Response> {
       ok: false,
       outcome: 'policy_restricted',
       message: `${url.hostname.replace(/^www\./, '')} prohibits automated page retrieval in its terms of use, so LearnFlow does not fetch this page. Open the course page and paste your own notes or an authorised outline instead.`,
+    });
+  }
+
+  // 3. Verify the caller (Firebase ID token + App Check).
+  const caller = await verifyCaller(request);
+  if ('error' in caller) return json(caller.error, caller.error.outcome === 'appcheck_failed' ? 403 : 401);
+  const { uid } = caller;
+
+  // 4. Rate limit per user (duplicate-submission guard).
+  if (!checkRateLimit(uid)) {
+    return json({
+      ok: false,
+      outcome: 'rate_limited',
+      message: 'Too many page reads in the last hour. Please try again later.',
     });
   }
 
@@ -556,10 +648,10 @@ export default async function handler(request: Request): Promise<Response> {
   }
 
   // 7. Retrieve.
-  const fetchResult = await fetchWithLimits(url);
-  if ('ok' in fetchResult) {
+  const fetchResult = await safeGetWithRedirects(url);
+  if (!fetchResult.ok) {
     // Error outcomes are NOT cached as permanent.
-    return json(fetchResult);
+    return json({ ok: false, outcome: fetchResult.outcome, message: fetchResult.message, httpStatus: fetchResult.httpStatus });
   }
 
   // 8. Extract.

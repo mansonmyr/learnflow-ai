@@ -215,7 +215,7 @@ export async function readCoursePage(
 
   // Auth: the function requires the caller's Firebase ID token + App Check.
   const { getFirebaseServices } = await import('../lib/firebase');
-  const { auth } = getFirebaseServices();
+  const { auth, appCheck, appCheckEnabled } = getFirebaseServices();
   if (!auth.currentUser) {
     return {
       ok: false,
@@ -225,16 +225,46 @@ export async function readCoursePage(
   }
   const idToken = await auth.currentUser.getIdToken();
 
+  // App Check: obtain a token from the initialised instance via the
+  // documented getToken() API and attach it as X-Firebase-AppCheck.
+  // Plain fetch() does not add App Check headers automatically.
+  let appCheckToken = '';
+  if (appCheckEnabled && appCheck) {
+    try {
+      // SDK v13: getToken(appCheckInstance) is a standalone function.
+      const { getToken } = await import('firebase/app-check');
+      const { token } = await getToken(appCheck);
+      appCheckToken = token;
+    } catch {
+      return {
+        ok: false,
+        status: 'page_inaccessible',
+        message:
+          'App Check attestation could not be completed for this request. The server verifies App Check for page reads — try reloading the page. You can always paste the course information instead.',
+      };
+    }
+    if (!appCheckToken) {
+      return {
+        ok: false,
+        status: 'page_inaccessible',
+        message:
+          'App Check attestation was not ready. Try again in a moment, or paste the course information instead.',
+      };
+    }
+  }
+
   let functionResponse: Response;
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    };
+    if (appCheckToken) {
+      headers['X-Firebase-AppCheck'] = appCheckToken;
+    }
     functionResponse = await fetch('/.netlify/functions/read-course-page', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-        // App Check token is attached by the SDK's automatic middleware when
-        // initialized; the function verifies it server-side.
-      },
+      headers,
       body: JSON.stringify({ url: url.toString() }),
       signal: AbortSignal.timeout(READER_TIMEOUT_MS + 3_000),
     });
