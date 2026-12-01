@@ -40,21 +40,19 @@ function defaultResponseFactory(sectionText: string, index: number) {
     sourceUrl: null,
     sourceDocumentName: null,
     importNote: null,
+    // Faithful raw model output: NO localId, NO sortOrder on modules or
+    // tasks — exactly what the configured response schema asks Gemini for.
     modules: [
       {
-        localId: `mock-mod-${index}`,
         title: `Section ${index + 1} module`,
         description: { value: null, provenance: 'unknown' },
         estimatedMinutes: { value: 60, provenance: 'ai_proposed' },
         tasks: [
           {
-            localId: `mock-task-${index}`,
             title: `Task from section ${index + 1}`,
-            sortOrder: 0,
             estimatedMinutes: { value: 30, provenance: 'ai_proposed' },
             dueDate: { value: null, provenance: 'unknown' },
             sourcePage: null,
-            completedMinutes: 0,
           },
         ],
       },
@@ -113,6 +111,7 @@ import {
   AI_MAX_SECTION_REQUESTS,
   extractCourseDraft,
 } from '../src/services/courseExtractionService';
+import { validateCourseDraft, draftReadyToConfirm } from '../src/domain/courseSchema';
 
 function paragraphText(paragraphs: number, size: number): string {
   return Array.from({ length: paragraphs }, (_, i) => `x`.repeat(size) + ` para ${i}`).join('\n\n');
@@ -254,5 +253,82 @@ describe('extractCourseDraft — accounting invariant', () => {
     }
     // Fully processed (2 sections within budget)
     expect(draft.missingFields).not.toContain('partial_coverage');
+  });
+});
+
+describe('raw model response without localId/sortOrder — regression', () => {
+  /**
+   * The configured response schema asks Gemini for modules/tasks WITHOUT
+   * localId or sortOrder. This regression proves the service accepts that
+   * raw shape, assigns unique ids and sequential ordering itself, and that
+   * the resulting draft passes full validation and Firestore persistence
+   * shaping.
+   */
+  it('accepts ids-less raw output, assigns unique ids and sequential order', async () => {
+    // 3 sections → 3 modules, 1 task each, all without ids/order from the model
+    const text = paragraphText(6, 6_000); // 6 sections (one paragraph each)
+    const draft = await extractCourseDraft({ text, userConsent: true });
+
+    // 1–2: accepted and schema-valid
+    const validated = validateCourseDraft(draft);
+    expect(validated.schemaVersion).toBe(1);
+
+    // 3: unique ids generated for every module and task
+    const moduleIds = validated.modules.map((m) => m.localId);
+    expect(moduleIds.every((id) => typeof id === 'string' && id.length > 0)).toBe(true);
+    expect(new Set(moduleIds).size).toBe(moduleIds.length);
+    const taskIds = validated.modules.flatMap((m) => m.tasks.map((t) => t.localId!));
+    expect(taskIds.every((id) => typeof id === 'string' && id.length > 0)).toBe(true);
+    expect(new Set(taskIds).size).toBe(taskIds.length);
+    // No overlap between module and task id namespaces
+    for (const moduleId of moduleIds) {
+      expect(taskIds).not.toContain(moduleId);
+    }
+
+    // 4: sequential module and task ordering
+    validated.modules.forEach((m, i) => expect(m.sortOrder).toBe(i));
+    validated.modules.forEach((m) =>
+      m.tasks.forEach((t, j) => expect(t.sortOrder).toBe(j)),
+    );
+
+    // 5: the raw sections carried no ids — the service invented all of them
+    expect(capturedRequests.length).toBe(6);
+    for (const request of capturedRequests) {
+      expect(request.text.includes('localId')).toBe(false);
+    }
+  });
+
+  it('remains compatible with Firestore save and subsequent editing', async () => {
+    const text = paragraphText(6, 6_000);
+    const draft = await extractCourseDraft({ text, userConsent: true });
+
+    // Simulate what saveCourse consumes: every module/task must have a
+    // usable localId (existing ids are reused, missing ones generate ids)
+    const { validateCourseDraft: _v } = await import('../src/domain/courseSchema');
+    const ready = draftReadyToConfirm(validateCourseDraft(draft));
+    expect(ready.ready).toBe(true);
+
+    // Repository id-generation logic: any falsy or 'new-'-prefixed localId
+    // gets a Firestore-generated id; service-assigned ids are reused as-is.
+    for (const mod of draft.modules) {
+      expect(mod.localId).toBeTruthy();
+      expect(mod.localId!.startsWith('new-')).toBe(false);
+      for (const task of mod.tasks) {
+        expect(task.localId).toBeTruthy();
+        expect(task.localId!.startsWith('new-')).toBe(false);
+      }
+    }
+
+    // Editing flow: rebuild an edited draft reusing the service-assigned ids
+    // (as courseFromStored does) — ids stay unique and stable.
+    const editedModules = draft.modules.map((m, i) => ({
+      ...m,
+      title: i === 0 ? 'Edited module title' : m.title,
+      tasks: m.tasks.map((t) => ({ ...t, title: t.title })),
+    }));
+    const revalidated = validateCourseDraft({ ...draft, modules: editedModules });
+    const ids = revalidated.modules.map((m) => m.localId!);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(revalidated.modules[0].title).toBe('Edited module title');
   });
 });
