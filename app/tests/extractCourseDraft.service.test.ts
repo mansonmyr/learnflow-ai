@@ -111,7 +111,8 @@ import {
   AI_MAX_SECTION_REQUESTS,
   extractCourseDraft,
 } from '../src/services/courseExtractionService';
-import { validateCourseDraft, draftReadyToConfirm } from '../src/domain/courseSchema';
+import { validateCourseDraft, draftReadyToConfirm, emptyManualDraft } from '../src/domain/courseSchema';
+import { recogniseCourseUrl } from '../src/domain/providerRecognition';
 
 function paragraphText(paragraphs: number, size: number): string {
   return Array.from({ length: paragraphs }, (_, i) => `x`.repeat(size) + ` para ${i}`).join('\n\n');
@@ -330,5 +331,69 @@ describe('raw model response without localId/sortOrder — regression', () => {
     const ids = revalidated.modules.map((m) => m.localId!);
     expect(new Set(ids).size).toBe(ids.length);
     expect(revalidated.modules[0].title).toBe('Edited module title');
+  });
+});
+
+describe('URL-assisted import workflow (recognition → user text → AI draft)', () => {
+  it('a recognised Coursera URL plus user-authored text produces an AI draft carrying the URL reference', async () => {
+    const { recogniseCourseUrl } = await import('../src/domain/providerRecognition');
+
+    // Step 1: user pastes a Coursera URL — recognised locally, never fetched
+    const recognition = recogniseCourseUrl(
+      'https://www.coursera.org/learn/machine-learning?utm_source=news',
+    );
+    expect(recognition.ok).toBe(true);
+    if (!recognition.ok) return;
+    expect(recognition.courseId).toBe('machine-learning');
+
+    // Step 2: the user supplies their own authorised outline text
+    const userText = `Course: Machine Learning fundamentals (my study notes)
+Module 1: Supervised learning basics
+- Lesson: regression and classification (45 minutes)
+Module 2: Model evaluation
+- Lesson: train/test splits (30 minutes)
+Assessment: my practice project, target 2026-12-30`;
+
+    // Step 3: structure the user-authored text (mocked model)
+    const draft = await extractCourseDraft({ text: userText, userConsent: true });
+    expect(capturedRequests.length).toBe(1);
+
+    // Step 4: attach the URL reference + provider as the real wizard does
+    const draftWithUrl = {
+      ...draft,
+      sourceType: 'url_reference' as const,
+      sourceUrl: recognition.url,
+      provider: { value: recognition.provider, provenance: 'derived' as const },
+      title:
+        draft.title.value === null
+          ? { value: recognition.suggestedTitle, provenance: 'ai_proposed' as const }
+          : draft.title,
+    };
+    const validated = validateCourseDraft(draftWithUrl);
+
+    // The original URL is preserved as the source reference
+    expect(validated.sourceUrl).toBe(
+      'https://www.coursera.org/learn/machine-learning',
+    ); // tracking stripped
+    expect(validated.sourceType).toBe('url_reference');
+    expect(validated.provider.value).toBe('coursera');
+    // The user's course structure survived
+    expect(validated.modules.length).toBeGreaterThan(0);
+    expect(validated.modules.every((m) => m.tasks.length > 0)).toBe(true);
+  });
+
+  it('an unsupported-provider URL still saves as a reference (no dead end)', async () => {
+    const recognition = recogniseCourseUrl('https://example.com/course/great/');
+    expect(recognition.ok).toBe(false);
+    // The UI path saves the raw URL as reference (user continues manually);
+    // prove the schema accepts a plain URL reference without a provider:
+    const draft = validateCourseDraft({
+      ...emptyManualDraft(),
+      title: { value: 'Manually entered course', provenance: 'user_entered' },
+      sourceType: 'url_reference',
+      sourceUrl: 'https://example.com/course/great/',
+    });
+    expect(draft.sourceUrl).toBe('https://example.com/course/great/');
+    expect(draft.provider.value).toBeNull(); // no provider claimed
   });
 });

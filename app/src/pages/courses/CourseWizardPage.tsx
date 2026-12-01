@@ -15,7 +15,7 @@ import {
   WIZARD_STEPS,
   validateStep,
 } from '../../domain/wizardSteps';
-import { checkUrlPolicy, type UrlPolicyResult } from '../../domain/urlPolicy';
+import { recogniseCourseUrl, type RecognitionResult } from '../../domain/providerRecognition';
 import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
 import { AiError } from '../../services/aiErrors';
@@ -55,13 +55,15 @@ export default function CourseWizardPage() {
   // AI structuring state (offered on stage 1 for pasted/PDF text)
   const [aiText, setAiText] = useState('');
   const [aiState, setAiState] = useState<'hidden' | 'offer' | 'running' | 'error' | 'done'>('hidden');
+  const [aiProgress, setAiProgress] = useState<{ stage: string; done: number; total: number | null } | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiConsent, setAiConsent] = useState(false);
   const aiAvailable = useMemo(() => checkAiAvailability().available, []);
 
-  // URL policy state (stage 1)
+  // URL recognition state (stage 1) — provider-aware, no fetching
   const [urlInput, setUrlInput] = useState('');
-  const [urlPolicy, setUrlPolicy] = useState<UrlPolicyResult | null>(null);
+  const [urlRecognition, setUrlRecognition] = useState<RecognitionResult | null>(null);
+  const [urlProvider, setUrlProvider] = useState<string | null>(null);
 
   // PDF state (stage 1) — progress is managed inside SourceStage
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
@@ -98,9 +100,15 @@ export default function CourseWizardPage() {
     const text = sessionStorage.getItem('learnflow-intake-text');
     const url = sessionStorage.getItem('learnflow-intake-url');
     const docName = sessionStorage.getItem('learnflow-intake-doc-name');
+    const provider = sessionStorage.getItem('learnflow-intake-provider');
 
     if (sourceParam === 'url_reference' && url) {
-      setDraft((d) => ({ ...d, sourceType: 'url_reference', sourceUrl: url }));
+      setDraft((d) => ({
+        ...d,
+        sourceType: 'url_reference',
+        sourceUrl: url,
+        provider: provider ? { value: provider, provenance: 'derived' } : d.provider,
+      }));
       setStep(1);
     } else if (sourceParam === 'pdf') {
       setDraft((d) => ({ ...d, sourceType: 'pdf', sourceDocumentName: docName }));
@@ -213,16 +221,29 @@ export default function CourseWizardPage() {
   };
 
   const runAi = async () => {
-    if (!aiConsent) return;
+    if (!aiConsent || aiState === 'running') return; // duplicate-submission guard
     setAiState('running');
     setAiError(null);
+    setAiProgress({ stage: 'Reading course material', done: 0, total: null });
     try {
-      const proposed = await extractCourseDraft({ text: aiText, userConsent: true });
+      const proposed = await extractCourseDraft({
+        text: aiText,
+        userConsent: true,
+        onSectionProgress: ({ section, total }) => {
+          setAiProgress({ stage: 'Structuring modules and topics', done: section, total });
+        },
+        onRetry: () => {
+          setAiProgress({ stage: 'Retrying — the service was briefly busy', done: 0, total: null });
+        },
+      });
+      setAiProgress({ stage: 'Completing the structure', done: 1, total: 1 });
       setDraft(proposed);
       setAiState('done');
+      setAiProgress(null);
       setStep(1); // Show the structured details for review
     } catch (error) {
       setAiState('error');
+      setAiProgress(null);
       setAiError(error instanceof AiError ? error.message : 'AI structuring failed.');
     }
   };
@@ -251,11 +272,14 @@ export default function CourseWizardPage() {
               }}
               pasteText={pasteText}
               setPasteText={setPasteText}
-              onPasteContinue={() => {
-                sessionStorage.setItem('learnflow-intake-text', pasteText.trim());
-                setAiText(pasteText.trim());
+              onPasteContinue={(overrideText?: string) => {
+                const text = (overrideText ?? pasteText).trim();
+                sessionStorage.setItem('learnflow-intake-text', text);
+                setAiText(text);
                 setAiState('offer');
-                updateDraft({ sourceType: 'pasted_text' });
+                updateDraft({
+                  sourceType: urlProvider ? 'url_reference' : 'pasted_text',
+                });
                 setStep(1);
               }}
               pdfResult={pdfResult}
@@ -271,11 +295,22 @@ export default function CourseWizardPage() {
               }}
               urlInput={urlInput}
               setUrlInput={setUrlInput}
-              urlPolicy={urlPolicy}
-              setUrlPolicy={setUrlPolicy}
-              onUrlSaved={(normalized) => {
+              recognition={urlRecognition}
+              setRecognition={setUrlRecognition}
+              onUrlSaved={(normalized, provider) => {
                 sessionStorage.setItem('learnflow-intake-url', normalized);
-                updateDraft({ sourceType: 'url_reference', sourceUrl: normalized });
+                if (provider) sessionStorage.setItem('learnflow-intake-provider', provider);
+                setUrlProvider(provider ?? null);
+                updateDraft({
+                  sourceType: 'url_reference',
+                  sourceUrl: normalized,
+                  ...(provider
+                    ? { provider: { value: provider, provenance: 'derived' as const } }
+                    : {}),
+                });
+                if (provider) {
+                  sessionStorage.setItem('learnflow-intake-text', '');
+                }
                 setStep(1);
               }}
             />
@@ -359,6 +394,7 @@ export default function CourseWizardPage() {
       {step === 1 && aiState !== 'hidden' && aiState !== 'done' && (
         <AiPanel
           state={aiState}
+          progress={aiProgress}
           text={aiText}
           consent={aiConsent}
           error={aiError}
@@ -423,16 +459,16 @@ type SourceStageProps = {
   onPdfExtracted: (r: PdfExtractionResult & { ok: true }) => void;
   urlInput: string;
   setUrlInput: (u: string) => void;
-  urlPolicy: UrlPolicyResult | null;
-  setUrlPolicy: (r: UrlPolicyResult | null) => void;
-  onUrlSaved: (normalized: string) => void;
+  recognition: RecognitionResult | null;
+  setRecognition: (r: RecognitionResult | null) => void;
+  onUrlSaved: (normalized: string, provider?: string) => void;
 };
 
 function SourceStage(props: SourceStageProps) {
   const {
     method, setMethod, pasteText, setPasteText, onPasteContinue,
     pdfResult, setPdfResult, onPdfExtracted,
-    urlInput, setUrlInput, urlPolicy, setUrlPolicy, onUrlSaved,
+    urlInput, setUrlInput, recognition, setRecognition, onUrlSaved,
   } = props;
 
   const [busy, setBusy] = useState(false);
@@ -574,48 +610,192 @@ function SourceStage(props: SourceStageProps) {
       )}
 
       {method === 'url' && (
-        <div className="source-panel">
-          <p className="muted">
-            The address is checked locally before anything happens. LearnFlow does not
-            automatically fetch course pages in this version.
+        <UrlImportStage
+          urlInput={urlInput}
+          setUrlInput={setUrlInput}
+          recognition={recognition}
+          setRecognition={setRecognition}
+          onUrlSaved={onUrlSaved}
+          setPasteText={setPasteText}
+          onPasteContinue={onPasteContinue}
+        />
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------- Stage 1b: URL import
+
+function UrlImportStage({
+  urlInput,
+  setUrlInput,
+  recognition,
+  setRecognition,
+  onUrlSaved,
+  setPasteText,
+  onPasteContinue,
+}: {
+  urlInput: string;
+  setUrlInput: (u: string) => void;
+  recognition: RecognitionResult | null;
+  setRecognition: (r: RecognitionResult | null) => void;
+  onUrlSaved: (normalized: string, provider?: string) => void;
+  setPasteText: (t: string) => void;
+  onPasteContinue: (overrideText?: string) => void;
+}) {
+  // User-assisted fields, preserved while the user works in this stage.
+  const [courseTitle, setCourseTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [estimatedHours, setEstimatedHours] = useState('');
+  const [syllabusText, setSyllabusText] = useState('');
+
+  const handleCheck = () => {
+    setRecognition(recogniseCourseUrl(urlInput.trim()));
+  };
+
+  // Successful recognition → assisted-import panel (never a dead end).
+  if (recognition?.ok) {
+    return (
+      <div className="source-panel">
+        <div className="state state-notice" role="status">
+          <p>
+            <strong>{recognition.providerLabel} course recognised.</strong>{' '}
+            Automatic course details are unavailable for this provider (the
+            platform prohibits automated access and offers no authorised API
+            for this use). Open the course page and enter the details yourself
+            — you can structure them with AI below.
           </p>
-          <label htmlFor="wiz-url" className="field-label">Course URL</label>
-          <input
-            id="wiz-url"
-            type="url"
-            placeholder="https://…"
-            value={urlInput}
-            onChange={(e) => {
-              setUrlInput(e.target.value);
-              setUrlPolicy(null);
-            }}
-          />
-          <div className="wizard-inline-actions">
-            <button
-              type="button"
+        </div>
+        <div className="review-row">
+          <dt>Course link</dt>
+          <dd>
+            <span className="review-value">{recognition.url}</span>
+            <a
+              href={recognition.url}
+              target="_blank"
+              rel="noreferrer noopener"
               className="btn btn-secondary"
-              disabled={urlInput.trim().length === 0}
-              onClick={() => setUrlPolicy(checkUrlPolicy(urlInput.trim()))}
             >
-              Check link
+              Open Course Page ↗
+            </a>
+          </dd>
+        </div>
+        {recognition.suggestedTitle && (
+          <p className="muted">
+            Suggested title from the link (verify it): {recognition.suggestedTitle}
+          </p>
+        )}
+        <div className="field">
+          <label htmlFor="url-course-title">Course title</label>
+          <input
+            id="url-course-title"
+            type="text"
+            value={courseTitle}
+            onChange={(e) => setCourseTitle(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="url-course-desc">Short description</label>
+          <textarea
+            id="url-course-desc"
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="url-course-hours">Estimated total learning hours (optional)</label>
+          <input
+            id="url-course-hours"
+            type="number"
+            min={0}
+            value={estimatedHours}
+            onChange={(e) => setEstimatedHours(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="url-syllabus">Syllabus or module outline (text you own or are authorised to process)</label>
+          <textarea
+            id="url-syllabus"
+            rows={6}
+            value={syllabusText}
+            onChange={(e) => setSyllabusText(e.target.value)}
+            placeholder={'Module 1: …\nLesson 1.1: … (30 minutes)\n…'}
+          />
+          <p className="muted">
+            Only enter text you have the right to use — e.g. your own notes or
+            an openly licensed outline. Do not copy protected course materials.
+          </p>
+        </div>
+        <div className="wizard-inline-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => onUrlSaved(recognition.url, recognition.provider)}
+          >
+            Save link & enter details manually →
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={syllabusText.trim().length === 0}
+            onClick={() => {
+              // Hand user-supplied text to the standard AI structuring flow,
+              // preserving the URL reference and their entered title.
+              onUrlSaved(recognition.url, recognition.provider);
+              setPasteText(syllabusText.trim());
+              onPasteContinue();
+            }}
+          >
+            Structure with AI from my text →
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Rejection or nothing checked yet.
+  return (
+    <div className="source-panel">
+      <p className="muted">
+        The address is checked locally before anything happens. LearnFlow does
+        not automatically fetch course pages.
+      </p>
+      <label htmlFor="wiz-url" className="field-label">Course URL</label>
+      <input
+        id="wiz-url"
+        type="url"
+        placeholder="https://…"
+        value={urlInput}
+        onChange={(e) => {
+          setUrlInput(e.target.value);
+          setRecognition(null);
+        }}
+      />
+      <div className="wizard-inline-actions">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={urlInput.trim().length === 0}
+          onClick={handleCheck}
+        >
+          Check link
+        </button>
+      </div>
+      {recognition && !recognition.ok && (
+        <div className="state state-notice" role="status">
+          <p>{recognition.message}</p>
+          {recognition.outcome !== 'invalid_url' && recognition.outcome !== 'unsafe_url' && (
+            <p className="muted">
+              You can still continue: enter the course details manually on the
+              next steps, or paste text you are authorised to process.
+            </p>
+          )}
+          <div className="wizard-inline-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => onUrlSaved(urlInput.trim())}>
+              Save link & continue →
             </button>
           </div>
-          {urlPolicy && (
-            <div className={`state ${urlPolicy.status === 'invalid_url' ? 'state-error' : 'state-notice'}`} role="status">
-              <p>{urlPolicy.message}</p>
-              {urlPolicy.normalizedUrl && (
-                <div className="wizard-inline-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => onUrlSaved(urlPolicy.normalizedUrl!)}
-                  >
-                    Save as reference & continue →
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -1184,6 +1364,7 @@ function ReviewRow({ row }: { row: { label: string; value: string; provenance: s
 
 function AiPanel({
   state,
+  progress,
   text,
   consent,
   error,
@@ -1194,6 +1375,7 @@ function AiPanel({
   onSkip,
 }: {
   state: 'offer' | 'running' | 'error';
+  progress: { stage: string; done: number; total: number | null } | null;
   text: string;
   consent: boolean;
   error: string | null;
@@ -1249,6 +1431,21 @@ function AiPanel({
               </button>
             </div>
           </>
+        )}
+        {state === 'running' && progress && (
+          <div className="state" role="status" aria-live="polite">
+            <p>
+              <strong>{progress.stage}…</strong>
+              {progress.total !== null && progress.done > 0 && (
+                <span className="muted">
+                  {' '}— section {progress.done} of {progress.total} complete
+                </span>
+              )}
+            </p>
+            <p className="muted">
+              Actual progress based on completed section requests — no estimate.
+            </p>
+          </div>
         )}
       </div>
     </div>

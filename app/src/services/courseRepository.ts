@@ -16,7 +16,7 @@ import {
 } from 'firebase/firestore';
 
 import { getFirebaseServices } from '../lib/firebase';
-import { userCoursePath, userCoursesPath, userModulesPath, userTasksPath } from '../lib/firestorePaths';
+import { userCoursePath, userCoursesPath, userFocusSessionsPath, userModulesPath, userStudyBlocksPath, userTasksPath } from '../lib/firestorePaths';
 import { draftReadyToConfirm, type CourseDraft } from '../domain/courseSchema';
 
 export type StoredCourse = {
@@ -234,13 +234,109 @@ export async function listCourses(uid: string): Promise<StoredCourse[]> {
 }
 
 /** Delete a course, its modules and its tasks. */
-export async function deleteCourse(uid: string, courseId: string): Promise<void> {
+/** Firestore batches allow at most 500 operations. */
+const FIRESTORE_BATCH_LIMIT = 500;
+
+export type DeleteCourseResult = {
+  courseId: string;
+  /** Documents actually removed, by kind. */
+  deleted: { tasks: number; modules: number; studyBlocks: number; focusSessions: number; course: number };
+  /** True when every planned delete committed successfully. */
+  complete: boolean;
+  /** Set when any batch failed after retries — lists the kinds still present. */
+  failedKinds: string[];
+};
+
+/**
+ * Permanently delete a course and every record associated with it.
+ *
+ * Ownership is enforced by Firestore Security Rules (every path is
+ * users/{uid}/... and rules reject any uid mismatch), and re-verified here
+ * by reading the course document first.
+ *
+ * Related records: modules and tasks are subcollections of the course;
+ * studyBlocks and focusSessions are user-level collections whose documents
+ * carry a courseId — those are matched and removed too (collections are
+ * populated from Phase 4 onward; the sweep is a no-op today but keeps
+ * deletion correct as the data model grows).
+ *
+ * Large courses may exceed the 500-operation batch limit, so deletes are
+ * committed in chunks. A failed chunk is retried once; if it still fails
+ * the result reports which kinds are incompletely deleted rather than
+ * pretending the deletion succeeded.
+ */
+export async function deleteCourse(
+  uid: string,
+  courseId: string,
+): Promise<DeleteCourseResult> {
   const { db } = getFirebaseServices();
-  const batch = writeBatch(db);
-  const tasksSnap = await getDocs(collection(db, userTasksPath(uid, courseId)));
-  for (const t of tasksSnap.docs) batch.delete(t.ref);
-  const modulesSnap = await getDocs(collection(db, userModulesPath(uid, courseId)));
-  for (const m of modulesSnap.docs) batch.delete(m.ref);
-  batch.delete(doc(db, userCoursePath(uid, courseId)));
-  await batch.commit();
+
+  // Re-verify ownership before deleting anything.
+  const courseSnap = await getDoc(doc(db, userCoursePath(uid, courseId)));
+  if (!courseSnap.exists()) {
+    throw new CourseSaveError('This course could not be found. It may already have been deleted.');
+  }
+
+  const [tasksSnap, modulesSnap, blocksSnap, sessionsSnap] = await Promise.all([
+    getDocs(collection(db, userTasksPath(uid, courseId))),
+    getDocs(collection(db, userModulesPath(uid, courseId))),
+    getDocs(collection(db, userStudyBlocksPath(uid))),
+    getDocs(collection(db, userFocusSessionsPath(uid))),
+  ]);
+
+  // studyBlocks/focusSessions referencing this course (user-scoped paths
+  // guarantee we never touch another user's records).
+  const courseBlocks = blocksSnap.docs.filter((d) => d.data().courseId === courseId);
+  const courseSessions = sessionsSnap.docs.filter((d) => d.data().courseId === courseId);
+
+  const result: DeleteCourseResult = {
+    courseId,
+    deleted: { tasks: 0, modules: 0, studyBlocks: 0, focusSessions: 0, course: 0 },
+    complete: true,
+    failedKinds: [],
+  };
+
+  const runChunks = async (
+    refs: { ref: { path: string }; kind: keyof DeleteCourseResult['deleted'] }[],
+  ): Promise<boolean> => {
+    let ok = true;
+    for (let i = 0; i < refs.length; i += FIRESTORE_BATCH_LIMIT) {
+      const chunk = refs.slice(i, i + FIRESTORE_BATCH_LIMIT);
+      try {
+        const batch = writeBatch(db);
+        for (const item of chunk) batch.delete(item.ref as never);
+        await batch.commit();
+        for (const item of chunk) result.deleted[item.kind] += 1;
+      } catch {
+        // One retry for transient failures.
+        try {
+          const batch = writeBatch(db);
+          for (const item of chunk) batch.delete(item.ref as never);
+          await batch.commit();
+          for (const item of chunk) result.deleted[item.kind] += 1;
+        } catch {
+          ok = false;
+        }
+      }
+    }
+    return ok;
+  };
+
+  const taskRefs = tasksSnap.docs.map((d) => ({ ref: d.ref, kind: 'tasks' as const }));
+  const moduleRefs = modulesSnap.docs.map((d) => ({ ref: d.ref, kind: 'modules' as const }));
+  const blockRefs = courseBlocks.map((d) => ({ ref: d.ref, kind: 'studyBlocks' as const }));
+  const sessionRefs = courseSessions.map((d) => ({ ref: d.ref, kind: 'focusSessions' as const }));
+  const courseRef = { ref: doc(db, userCoursePath(uid, courseId)), kind: 'course' as const };
+
+  // Modules and tasks first (children), then blocks/sessions, then the course.
+  const childrenOk = await runChunks([...taskRefs, ...moduleRefs]);
+  const relatedOk = await runChunks([...blockRefs, ...sessionRefs]);
+  const courseOk = await runChunks([courseRef]);
+
+  if (!childrenOk) result.failedKinds.push('modules/tasks');
+  if (!relatedOk) result.failedKinds.push('study blocks/focus sessions');
+  if (!courseOk) result.failedKinds.push('course document');
+  result.complete = childrenOk && relatedOk && courseOk;
+
+  return result;
 }

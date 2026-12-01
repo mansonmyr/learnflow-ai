@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { useAuth } from '../../auth/AuthContext';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
-import { deleteCourse, loadCourse, type StoredCourse, type StoredModule, type StoredTask } from '../../services/courseRepository';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { deleteCourse, loadCourse, type DeleteCourseResult, type StoredCourse, type StoredModule, type StoredTask } from '../../services/courseRepository';
 
 export default function CourseDetailPage() {
   const { courseId } = useParams<{ courseId: string }>();
@@ -16,6 +17,8 @@ export default function CourseDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteResult, setDeleteResult] = useState<DeleteCourseResult | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,13 +47,34 @@ export default function CourseDetailPage() {
   }, [user, courseId]);
 
   const handleDelete = async () => {
-    if (!user || !courseId) return;
+    if (!user || !courseId || deleting) return; // duplicate-click guard
+    setDeleting(true);
+    setError(null);
     try {
-      await deleteCourse(user.uid, courseId);
-      navigate('/courses', { replace: true });
-    } catch {
-      setError('The course could not be deleted. Please try again.');
-      setConfirmDelete(false);
+      const result = await deleteCourse(user.uid, courseId);
+      if (result.complete) {
+        // Success: notify via session flag consumed by the listing page,
+        // then navigate back (the listing re-reads on mount).
+        sessionStorage.setItem(
+          'learnflow-course-deleted',
+          JSON.stringify({ title: course?.title ?? 'Course', at: Date.now() }),
+        );
+        navigate('/courses', { replace: true });
+      } else {
+        // Partial failure: stay here, report honestly, allow safe retry.
+        setDeleteResult(result);
+        setError(
+          `The course was only partially deleted (failed: ${result.failedKinds.join(', ')}). The deletion can be retried safely.`,
+        );
+        setDeleting(false);
+      }
+    } catch (e) {
+      setError(
+        e instanceof Error && e.message
+          ? `The course could not be deleted: ${e.message}`
+          : 'The course could not be deleted. Please try again.',
+      );
+      setDeleting(false);
     }
   };
 
@@ -177,22 +201,43 @@ export default function CourseDetailPage() {
       })}
 
       <div className="danger-zone">
-        {confirmDelete ? (
-          <div className="intake-actions">
-            <span className="muted">Delete this course and all its modules and tasks?</span>
-            <button type="button" className="btn btn-danger" onClick={handleDelete}>
-              Yes, delete it
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={() => setConfirmDelete(false)}>
-              Keep it
-            </button>
-          </div>
-        ) : (
-          <button type="button" className="btn btn-ghost" onClick={() => setConfirmDelete(true)}>
-            Delete course
-          </button>
-        )}
+        <button
+          type="button"
+          className="btn btn-ghost delete-course-btn"
+          onClick={() => setConfirmDelete(true)}
+          disabled={deleting}
+        >
+          <span className="delete-icon" aria-hidden="true">🗑</span> Delete course
+        </button>
       </div>
+
+      {confirmDelete && course && (
+        <ConfirmDialog
+          title="Delete course?"
+          confirmLabel="Delete Course"
+          onConfirm={handleDelete}
+          onCancel={() => !deleting && setConfirmDelete(false)}
+          busy={deleting}
+        >
+          <p>
+            You are about to delete <strong>{course.title}</strong>.
+          </p>
+          <p>
+            Deleting this course permanently removes the course, its modules
+            and tasks, and any study blocks or focus sessions linked to it.
+          </p>
+          <p className="form-error" role="note">
+            This operation cannot be undone.
+          </p>
+          {deleteResult && (
+            <p className="muted">
+              Previous attempt deleted {deleteResult.deleted.tasks} tasks and{' '}
+              {deleteResult.deleted.modules} modules but did not complete.
+              Retrying is safe.
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
     </section>
   );
 }

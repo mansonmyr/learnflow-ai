@@ -1086,3 +1086,86 @@ html[data-theme="light"] .btn-secondary {
   color: var(--text);
   border-color: rgba(255, 255, 255, 0.65);
 }
+
+/* ---------- Confirmation dialog (Pearl Glass modal) ---------- */
+
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(70, 84, 110, 0.28);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+
+.dialog-box {
+  width: 100%;
+  max-width: 26rem;
+  padding: 1.5rem 1.6rem;
+  outline: none;
+}
+
+.dialog-box h2 { margin: 0 0 0.75rem; font-size: 1.15rem; }
+
+.dialog-body p { margin: 0 0 0.6rem; }
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  flex-wrap: wrap;
+}
+
+.delete-course-btn {
+  color: var(--danger);
+}
+
+.delete-icon { margin-right: 0.35rem; }
+
+/* ---------- Course listing cards ---------- */
+
+.course-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.course-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  flex-wrap: wrap;
+}
+
+.course-card-main { min-width: 0; }
+
+.course-card h2 { margin: 0 0 0.15rem; font-size: 1.1rem; }
+.course-card-provider { margin: 0; }
+
+.course-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.chip-ok { background: var(--success-bg); color: var(--success); }
+.chip-draft { background: var(--warning-bg); color: var(--warning); }
+.chip-provenance { background: var(--surface-muted); color: var(--text-muted); }
