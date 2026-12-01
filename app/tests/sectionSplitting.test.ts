@@ -30,27 +30,32 @@ describe('splitIntoSections — bounded section processing', () => {
     expect(result.sections.join('\n\n').replace(/\n\n+/g, '\n\n')).toBe(text);
   });
 
-  it('caps the number of sections and keeps overflow in the tail', () => {
+  it('caps the number of sections and omits the overflow (never oversized)', () => {
     const paragraphs = Array.from({ length: 40 }, (_, i) => 'y'.repeat(4_000) + ` ${i}`);
     const text = paragraphs.join('\n\n');
     const result = splitIntoSections(text, 12_000, 5);
     expect(result.sections.length).toBe(5);
-    // The truncation is explicit, not silent: flagged + coverage recorded
+    // Truncation is explicit, never silent; every section respects the cap
     expect(result.truncated).toBe(true);
-    const joined = result.sections.join('\n\n');
-    expect(joined.length).toBeGreaterThanOrEqual(text.length - 5);
-    expect(joined).toContain('y'.repeat(100));
-    expect(joined.endsWith('39')).toBe(true);
-    expect(result.processedChars).toBeLessThanOrEqual(result.originalChars);
-    expect(result.originalChars).toBe(text.length);
+    for (const section of result.sections) {
+      expect(section.length).toBeLessThanOrEqual(12_000);
+    }
+    // Omitted content is accounted for exactly
+    expect(result.processedChars + result.omittedChars).toBe(result.originalChars);
+    expect(result.omittedChars).toBeGreaterThan(0);
+    // The overflow paragraphs were NOT merged into the last section
+    expect(result.sections[4].length).toBeLessThanOrEqual(12_000);
   });
 
-  it('single very long paragraph stays as one section (no mid-word split)', () => {
+  it('single very long paragraph is split at the cap (no oversized request)', () => {
     const text = 'z'.repeat(20_000);
     const result = splitIntoSections(text, 12_000, 6);
-    expect(result.sections.length).toBe(1);
-    expect(result.sections[0]).toBe(text);
+    expect(result.sections.length).toBe(2);
+    for (const section of result.sections) {
+      expect(section.length).toBeLessThanOrEqual(12_000);
+    }
     expect(result.truncated).toBe(false);
+    expect(result.omittedChars).toBe(0);
   });
 
   it('the global input cap is a hard error before any splitting (tested in service guards)', () => {

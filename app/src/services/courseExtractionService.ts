@@ -272,8 +272,9 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
 
     const draft = normaliseFromAi(merged as CourseDraft, input.pageHints);
     if (split.truncated) {
+      const pct = Math.round((split.processedChars / split.originalChars) * 100);
       draft.assumptions.push(
-        `Only the first ${split.processedChars.toLocaleString()} of ${split.originalChars.toLocaleString()} characters were structured (processing limit). The remaining source text was not analysed — review the result and add missing modules manually.`,
+        `Only ${split.processedChars.toLocaleString()} of ${split.originalChars.toLocaleString()} source characters (${pct}%) were structured — ${split.omittedChars.toLocaleString()} characters exceeded the ${AI_MAX_SECTION_REQUESTS}-request processing limit and were not analysed. Review the result and add missing modules manually.`,
       );
       draft.missingFields.push('partial_coverage');
     }
@@ -294,57 +295,123 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
  * extraction reports a truncation assumption on the merged draft.
  */
 export type SectionSplitResult = {
+  /** Sections to submit — every one is <= maxChars. */
   sections: string[];
+  /** True when any source text was omitted from processing. */
   truncated: boolean;
   originalChars: number;
+  /** Characters actually contained in the emitted sections. */
   processedChars: number;
+  /** Characters omitted because the section/request budget ran out. */
+  omittedChars: number;
 };
 
+/**
+ * Split text into sections of at most `maxChars` characters, using at
+ * most `maxSections` sections. Any content that does not fit the budget
+ * is omitted (reported via omittedChars) — never merged into an
+ * oversized final request.
+ *
+ * Splitting preference: paragraph boundaries (\n\n), then sentence
+ * boundaries, then hard character cut for a single oversized paragraph.
+ */
 export function splitIntoSections(
   text: string,
   maxChars: number,
   maxSections: number,
 ): SectionSplitResult {
-  if (text.length <= maxChars) {
-    return { sections: [text], truncated: false, originalChars: text.length, processedChars: text.length };
+  const originalChars = text.length;
+  if (originalChars <= maxChars) {
+    return {
+      sections: [text],
+      truncated: false,
+      originalChars,
+      processedChars: originalChars,
+      omittedChars: 0,
+    };
   }
 
-  const paragraphs = text.split(/\n\n+/);
-  const sections: string[] = [];
-  let current = '';
+  // Build candidate sections from paragraph chunks; any single paragraph
+  // larger than maxChars is itself split at sentence boundaries (or a hard
+  // cut as the last resort) so no emitted section ever exceeds maxChars.
+  const chunks: string[] = [];
+  for (const paragraph of text.split(/\n\n+/)) {
+    if (paragraph.length === 0) continue;
+    if (paragraph.length <= maxChars) {
+      chunks.push(paragraph);
+    } else {
+      chunks.push(...splitOversizedParagraph(paragraph, maxChars));
+    }
+  }
 
-  for (const paragraph of paragraphs) {
-    const candidate = current ? `${current}\n\n${paragraph}` : paragraph;
+  // Pack chunks into sections within the character cap.
+  const packed: string[] = [];
+  let current = '';
+  for (const chunk of chunks) {
+    const candidate = current ? `${current}\n\n${chunk}` : chunk;
     if (candidate.length > maxChars && current) {
-      sections.push(current);
-      current = paragraph;
+      packed.push(current);
+      current = chunk;
     } else {
       current = candidate;
     }
   }
-  if (current) sections.push(current);
+  if (current) packed.push(current);
 
-  if (sections.length <= maxSections) {
+  // Enforce the request budget: process only the first maxSections sections.
+  if (packed.length <= maxSections) {
+    const processedChars = packed.join('').length;
     return {
-      sections,
+      sections: packed,
       truncated: false,
-      originalChars: text.length,
-      processedChars: sections.join('').length,
+      originalChars,
+      processedChars,
+      omittedChars: 0,
     };
   }
 
-  // Too many sections: merge the tail into the last allowed section and
-  // surface an explicit partial-coverage warning to the learner.
-  const kept = sections.slice(0, maxSections - 1);
-  const overflow = sections.slice(maxSections - 1).join('\n\n');
-  kept.push(overflow);
-  const processedChars = kept.join('').length;
+  const kept = packed.slice(0, maxSections);
+  const omittedChars = originalChars - kept.join('').length;
   return {
     sections: kept,
     truncated: true,
-    originalChars: text.length,
-    processedChars,
+    originalChars,
+    processedChars: kept.join('').length,
+    omittedChars,
   };
+}
+
+/** Split one oversized paragraph at sentence boundaries; hard cut as the
+ *  last resort so a single huge paragraph still respects the cap. */
+function splitOversizedParagraph(paragraph: string, maxChars: number): string[] {
+  if (paragraph.length <= maxChars) return [paragraph];
+
+  const sentences = paragraph.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) ?? [paragraph];
+  const parts: string[] = [];
+  let current = '';
+
+  for (const sentence of sentences) {
+    // A single sentence longer than the cap: flush current, then hard-cut.
+    if (sentence.length > maxChars) {
+      if (current) {
+        parts.push(current);
+        current = '';
+      }
+      for (let i = 0; i < sentence.length; i += maxChars) {
+        parts.push(sentence.slice(i, i + maxChars));
+      }
+      continue;
+    }
+    const candidate = current ? `${current} ${sentence}` : sentence;
+    if (candidate.length > maxChars && current) {
+      parts.push(current);
+      current = sentence;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) parts.push(current);
+  return parts;
 }
 
 function SECTION_PROMPT_PREFIX(index: number, total: number): string {

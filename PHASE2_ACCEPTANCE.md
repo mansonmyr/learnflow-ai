@@ -8,15 +8,23 @@ They run only when you authorise the retry and the free-tier quota has reset.
 ## 1. Controlled live AI acceptance test (one PMM030 run)
 
 **Prerequisite:** you authorise the run and the Firebase Gemini free-tier daily
-quota is available. **One request only** — no repeated attempts.
+quota is available. **One controlled run only** — no repeated attempts.
+
+**Request-count expectation (calculated, not guessed):** the PMM030 syllabus
+extracts to approximately **15,133 characters (~3,783 tokens)**. The section
+splitter caps requests at **12,000 characters each** and **6 requests per
+extraction** (paragraph-boundary splitting, sentence-boundary fallback), so a
+full PMM030 run issues **exactly 2 model requests** (15,133 / 12,000 → 2
+sections). The single controlled test therefore comprises **2 underlying model
+requests**. If the first request returns HTTP 429, the run stops immediately —
+no retries, no further requests.
 
 Steps (I execute these when you say "run the AI acceptance test"):
 
 1. Start the dev server and open the course wizard.
-2. Paste the PMM030 syllabus text (from your local PDF at
-   `~/Downloads/UoL IT Project Management/PMM030-MC_Information_technology_project_management.pdf`,
-   extracted locally — the document is not uploaded anywhere except the
-   consented AI request).
+2. Provide the PMM030 syllabus text by extracting it locally from your PDF
+   (the document stays on your machine; only the consented text goes to the
+   AI request).
 3. Give consent, click **Structure with AI**, and record:
    - HTTP status from the Firebase AI Logic gateway
      (`firebasevertexai.googleapis.com`, POST `generateContent`)
@@ -43,27 +51,26 @@ no retries that would burn quota.
 
 On macOS Safari:
 
-1. Start the app: `cd app && npm run dev`, then open
-   `http://localhost:5173/courses/new/wizard` and sign in.
+1. Start the app: from the repo's `app/` directory run `npm run dev`, then
+   open `http://localhost:5173/courses/new/wizard` and sign in.
 2. On **Stage 1 — Course source**, choose **Upload a PDF**.
-3. Select the PMM030 file:
-   `~/Downloads/UoL IT Project Management/PMM030-MC_Information_technology_project_management.pdf`
+3. Select a real syllabus PDF from your own files (a ~6-page selectable-text
+   spec is ideal; the committed test fixtures in
+   `app/tests/fixtures/` are synthetic and can also be used).
 4. Verify:
    - the file is accepted (no size/type error),
-   - extraction progress is shown ("Reading the PDF…" → "Extracting — page x of 6"),
+   - extraction progress is shown ("Reading the PDF…" → "Extracting — page x of N"),
    - the wizard advances to **Stage 2 — Course details**.
-5. Check the extracted content at Stage 2 (course title should include
-   "PMM030 Information technology project management"; the AI panel offers
-   structuring — skip it and enter fields manually if quota is unavailable).
+5. Check the extracted content at Stage 2 (course title and workload fields
+   populated where the source states them; the AI panel offers structuring —
+   skip it and enter fields manually if quota is unavailable).
 6. Continue through the wizard (structure → workload → review) and confirm
    the extracted content is editable at every stage.
 7. Report: did selection, progress, completion, and editability all work?
    Any error message verbatim?
 
-Also try the 194-page ENEB PDF
-(`~/Documents/Study/ENEB Higher Education in AI/ARTIFICIAL INTELLIGENCE eneb.pdf`,
-14.7 MB): it should be **accepted** under the new 200-page limit, extract in
-a few seconds, and show page-count progress.
+Also try a large PDF (100–200 pages): it should be **accepted** under the
+200-page limit, extract within a few seconds, and show page-count progress.
 
 ---
 
@@ -77,12 +84,18 @@ PDF extraction:
   are reported as such — the app never claims to have read them.
 
 AI section processing (when a live run is authorised):
-- Max 12,000 characters per model request; max 6 requests per extraction.
-- Splits at paragraph boundaries; a single long paragraph is never split.
-- If the text exceeds 6 sections, the tail is merged into section 6 and the
-  saved draft carries an explicit assumption:
-  "Only the first N of M characters were structured (processing limit)…"
-  plus a `partial_coverage` missing-field entry — partial coverage is
-  visible, never silent.
+- Hard limit: **every** model request contains at most 12,000 characters —
+  including the final one. Overflow beyond the 6-request budget is omitted,
+  never merged into an oversized request.
+- Splits at paragraph boundaries; oversized paragraphs split at sentence
+  boundaries; a single sentence longer than the cap is hard-cut.
+- If the text exceeds 6 sections, the saved draft carries an explicit
+  assumption stating exactly how many characters were analysed, the
+  percentage, and how many were omitted, plus a `partial_coverage`
+  missing-field entry — partial coverage is visible, never silent.
 - Every merged section result passes full schema validation; module/task
   local ids are namespaced per section so duplicates are impossible.
+
+Worked example: a 194-page textbook PDF (~188k extracted chars) needs 16
+12k-char sections; only 6 are submitted (72k chars, ~38%), the remainder is
+omitted and the warning states both numbers.
