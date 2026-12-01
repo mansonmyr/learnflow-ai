@@ -4,7 +4,10 @@ import { BrowserRouter } from 'react-router-dom'
 
 import './index.css'
 import './styles/glass.css'
+import { initTheme } from './theme/themeController'
 import App from './App'
+
+initTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

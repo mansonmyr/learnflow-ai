@@ -1,0 +1,1299 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+
+import { useAuth } from '../../auth/AuthContext';
+import { ErrorMessage } from '../../components/ui/ErrorMessage';
+import {
+  SCHEMA_VERSION,
+  emptyManualDraft,
+  validateCourseDraft,
+  type CourseDraft,
+  type ModuleDraft,
+  type TaskDraft,
+} from '../../domain/courseSchema';
+import {
+  WIZARD_STEPS,
+  validateStep,
+} from '../../domain/wizardSteps';
+import { checkUrlPolicy, type UrlPolicyResult } from '../../domain/urlPolicy';
+import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
+import { checkAiAvailability, extractCourseDraft, ExtractionError } from '../../services/courseExtractionService';
+import { saveCourse, loadCourse } from '../../services/courseRepository';
+
+export const PROVENANCE_LABELS: Record<string, string> = {
+  user_entered: 'You entered',
+  source_stated: 'From source',
+  derived: 'Calculated',
+  ai_proposed: 'AI proposed',
+  unknown: 'Unspecified',
+};
+
+let localIdCounter = 0;
+function nextLocalId(prefix: string) {
+  localIdCounter += 1;
+  return `new-${prefix}-${localIdCounter}`;
+}
+
+type WizardMode = 'create' | 'edit';
+
+export default function CourseWizardPage() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { courseId } = useParams<{ courseId?: string }>();
+  const [params] = useSearchParams();
+  const sourceParam = params.get('source');
+  const mode: WizardMode = courseId ? 'edit' : 'create';
+
+  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState<CourseDraft>(() => emptyManualDraft());
+  const [sourceChosen, setSourceChosen] = useState<boolean>(() => !!sourceParam);
+  const [showValidation, setShowValidation] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // AI structuring state (offered on stage 1 for pasted/PDF text)
+  const [aiText, setAiText] = useState('');
+  const [aiState, setAiState] = useState<'hidden' | 'offer' | 'running' | 'error' | 'done'>('hidden');
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiConsent, setAiConsent] = useState(false);
+  const aiAvailable = useMemo(() => checkAiAvailability().available, []);
+
+  // URL policy state (stage 1)
+  const [urlInput, setUrlInput] = useState('');
+  const [urlPolicy, setUrlPolicy] = useState<UrlPolicyResult | null>(null);
+
+  // PDF state (stage 1) — progress is managed inside SourceStage
+  const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
+
+  const [pasteText, setPasteText] = useState('');
+  const [sourceMethod, setSourceMethod] = useState<'manual' | 'paste' | 'pdf' | 'url' | null>(
+    sourceParam === 'manual' || sourceParam === 'pasted_text' || sourceParam === 'pdf' || sourceParam === 'url_reference'
+      ? (sourceParam === 'pasted_text' ? 'paste' : sourceParam === 'url_reference' ? 'url' : sourceParam === 'pdf' ? 'pdf' : 'manual')
+      : null,
+  );
+
+  // Load an existing course in edit mode.
+  useEffect(() => {
+    let cancelled = false;
+    if (courseId && user) {
+      loadCourse(user.uid, courseId)
+        .then((data) => {
+          if (cancelled || !data) return;
+          setDraft(rebuildDraft(data));
+          setSourceChosen(true);
+          // Editing starts at the review stage for quick corrections.
+          setStep(4);
+        })
+        .catch(() => setSaveError('This course could not be loaded.'));
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, user]);
+
+  // Hydrate from the intake handoff (sessionStorage) when arriving with ?source=.
+  useEffect(() => {
+    if (mode !== 'create' || !sourceParam) return;
+    const text = sessionStorage.getItem('learnflow-intake-text');
+    const url = sessionStorage.getItem('learnflow-intake-url');
+    const docName = sessionStorage.getItem('learnflow-intake-doc-name');
+
+    if (sourceParam === 'url_reference' && url) {
+      setDraft((d) => ({ ...d, sourceType: 'url_reference', sourceUrl: url }));
+      setStep(1);
+    } else if (sourceParam === 'pdf') {
+      setDraft((d) => ({ ...d, sourceType: 'pdf', sourceDocumentName: docName }));
+      if (text) {
+        setAiText(text);
+        setAiState('offer');
+      }
+      setStep(1);
+    } else if (sourceParam === 'pasted_text' && text) {
+      setDraft((d) => ({ ...d, sourceType: 'pasted_text' }));
+      setAiText(text);
+      setAiState('offer');
+      setStep(1);
+    } else if (sourceParam === 'manual') {
+      setStep(1);
+    }
+  }, [mode, sourceParam]);
+
+  const stepValidation = useMemo(
+    () => validateStep(WIZARD_STEPS[step].key, draft, sourceChosen),
+    [step, draft, sourceChosen],
+  );
+
+  const updateDraft = useCallback((patch: Partial<CourseDraft>) => {
+    setDraft((d) => validateCourseDraft({ ...d, ...patch, schemaVersion: SCHEMA_VERSION }));
+    setSaveState('idle');
+  }, []);
+
+  const setProvenanced = useCallback(
+    (key: ProvenancedKey, value: string | number | null) => {
+      setDraft((d) =>
+        validateCourseDraft({
+          ...d,
+          [key]: { value, provenance: 'user_entered' },
+          schemaVersion: SCHEMA_VERSION,
+        }),
+      );
+      setSaveState('idle');
+    },
+    [],
+  );
+
+  const goNext = () => {
+    if (!stepValidation.canContinue) {
+      setShowValidation(true);
+      return;
+    }
+    setShowValidation(false);
+    setStep((s) => Math.min(s + 1, WIZARD_STEPS.length - 1));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goBack = () => {
+    setShowValidation(false);
+    setStep((s) => Math.max(s - 1, 0));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const jumpTo = (target: number) => {
+    // Review screen allows returning to any earlier stage.
+    if (step === WIZARD_STEPS.length - 1 && target < step) {
+      setStep(target);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleSave = async () => {
+    if (!user || saveState === 'saving') return; // duplicate-submission guard
+    if (!stepValidation.canContinue) {
+      setShowValidation(true);
+      return;
+    }
+    setSaveState('saving');
+    setSaveError(null);
+    try {
+      const id = await saveCourse(user.uid, draft, { courseId, confirm: true });
+      // Success only after Firestore confirms; then navigate away.
+      sessionStorage.removeItem('learnflow-intake-text');
+      sessionStorage.removeItem('learnflow-intake-doc-name');
+      sessionStorage.removeItem('learnflow-intake-pages');
+      sessionStorage.removeItem('learnflow-intake-url');
+      navigate(`/courses/${id}`, { replace: true });
+    } catch (error) {
+      setSaveState('error');
+      setSaveError(
+        error instanceof Error ? error.message : 'The course could not be saved. Please try again.',
+      );
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    if (!user || saveState === 'saving') return;
+    // A draft still needs the minimum shape (title + one module/task),
+    // but is never presented as confirmed.
+    const { canContinue } = validateStep('review', draft, sourceChosen);
+    if (!canContinue) {
+      setShowValidation(true);
+      return;
+    }
+    setSaveState('saving');
+    try {
+      const id = await saveCourse(user.uid, draft, { courseId, confirm: false });
+      navigate(`/courses/${id}`, { replace: true });
+    } catch (error) {
+      setSaveState('error');
+      setSaveError(
+        error instanceof Error ? error.message : 'The draft could not be saved. Please try again.',
+      );
+    }
+  };
+
+  const runAi = async () => {
+    if (!aiConsent) return;
+    setAiState('running');
+    setAiError(null);
+    try {
+      const proposed = await extractCourseDraft({ text: aiText, userConsent: true });
+      setDraft(proposed);
+      setAiState('done');
+      setStep(1); // Show the structured details for review
+    } catch (error) {
+      setAiState('error');
+      setAiError(error instanceof ExtractionError ? error.message : 'AI structuring failed.');
+    }
+  };
+
+  const current = WIZARD_STEPS[step];
+
+  return (
+    <section className="page wizard-page">
+      <header className="page-header">
+        <h1>{mode === 'edit' ? 'Edit course' : 'Create a course'}</h1>
+        <p>{current.hint}</p>
+      </header>
+
+      <Stepper step={step} onJump={jumpTo} />
+
+      <div className="glass-container wizard-shell">
+        <div className="glass-inner wizard-stage">
+          <h2 className="wizard-stage-title">{current.title}</h2>
+
+          {step === 0 && (
+            <SourceStage
+              method={sourceMethod}
+              setMethod={(m) => {
+                setSourceMethod(m);
+                setSourceChosen(true);
+              }}
+              pasteText={pasteText}
+              setPasteText={setPasteText}
+              onPasteContinue={() => {
+                sessionStorage.setItem('learnflow-intake-text', pasteText.trim());
+                setAiText(pasteText.trim());
+                setAiState('offer');
+                updateDraft({ sourceType: 'pasted_text' });
+                setStep(1);
+              }}
+              pdfResult={pdfResult}
+              setPdfResult={setPdfResult}
+              onPdfExtracted={(result) => {
+                const allText = result.pageTexts.map((p) => p.text).join('\n\n');
+                sessionStorage.setItem('learnflow-intake-text', allText);
+                sessionStorage.setItem('learnflow-intake-doc-name', result.fileName);
+                setAiText(allText);
+                setAiState('offer');
+                updateDraft({ sourceType: 'pdf', sourceDocumentName: result.fileName });
+                setPdfResult(result);
+              }}
+              urlInput={urlInput}
+              setUrlInput={setUrlInput}
+              urlPolicy={urlPolicy}
+              setUrlPolicy={setUrlPolicy}
+              onUrlSaved={(normalized) => {
+                sessionStorage.setItem('learnflow-intake-url', normalized);
+                updateDraft({ sourceType: 'url_reference', sourceUrl: normalized });
+                setStep(1);
+              }}
+            />
+          )}
+
+          {step === 1 && (
+            <DetailsStage draft={draft} setProvenanced={setProvenanced} />
+          )}
+
+          {step === 2 && (
+            <StructureStage draft={draft} updateDraft={updateDraft} />
+          )}
+
+          {step === 3 && (
+            <WorkloadStage draft={draft} setProvenanced={setProvenanced} />
+          )}
+
+          {step === 4 && (
+            <ReviewStage
+              draft={draft}
+              mode={mode}
+              jumpTo={(target) => {
+                setStep(target);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
+        </div>
+
+        {/* Floating glass action bar */}
+        <footer className="glass-toolbar wizard-actions">
+          <div className="wizard-actions-left">
+            {step > 0 && (
+              <button type="button" className="btn btn-secondary" onClick={goBack}>
+                ← Back
+              </button>
+            )}
+            {mode === 'create' && step > 1 && step < 4 && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleSaveDraft}
+                disabled={saveState === 'saving'}
+              >
+                Save draft & exit
+              </button>
+            )}
+          </div>
+          <div className="wizard-actions-right">
+            {showValidation && stepValidation.messages.length > 0 && (
+              <span className="wizard-validation" role="alert">
+                {stepValidation.messages[0]}
+              </span>
+            )}
+            {step < WIZARD_STEPS.length - 1 ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={goNext}
+                disabled={step === 0 && !sourceChosen}
+              >
+                Continue →
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleSave}
+                disabled={saveState === 'saving'}
+              >
+                {saveState === 'saving' ? 'Saving…' : 'Confirm and Save Course'}
+              </button>
+            )}
+          </div>
+        </footer>
+      </div>
+
+      {saveError && <ErrorMessage message={saveError} onRetry={() => setSaveError(null)} />}
+
+      {/* AI structuring panel appears on the details stage when source text exists */}
+      {step === 1 && aiState !== 'hidden' && aiState !== 'done' && (
+        <AiPanel
+          state={aiState}
+          text={aiText}
+          consent={aiConsent}
+          error={aiError}
+          available={aiAvailable}
+          onConsent={setAiConsent}
+          onRun={runAi}
+          onText={setAiText}
+          onSkip={() => setAiState('hidden')}
+        />
+      )}
+      {aiState === 'done' && step === 1 && (
+        <div className="state state-notice">
+          <p>AI proposed a structure — review the details and continue. Every field is editable and labelled by origin.</p>
+          <button type="button" className="link" onClick={() => setAiState('offer')}>
+            Re-run structuring
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------ Stepper
+
+function Stepper({ step, onJump }: { step: number; onJump: (target: number) => void }) {
+  const atReview = step === WIZARD_STEPS.length - 1;
+  return (
+    <ol className="glass-stepper wizard-stepper" aria-label="Course creation steps">
+      {WIZARD_STEPS.map((s, index) => {
+        const state = index === step ? 'current' : index < step ? 'done' : 'todo';
+        return (
+          <li key={s.key} className={`stepper-item stepper-${state}`}>
+            <button
+              type="button"
+              className="stepper-btn"
+              disabled={!atReview || index === step}
+              onClick={() => onJump(index)}
+              aria-current={index === step ? 'step' : undefined}
+            >
+              <span className="stepper-dot" aria-hidden="true">
+                {index < step ? '✓' : index + 1}
+              </span>
+              <span className="stepper-label">{s.title}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// ------------------------------------------------------------ Stage 1: Source
+
+type SourceStageProps = {
+  method: 'manual' | 'paste' | 'pdf' | 'url' | null;
+  setMethod: (m: 'manual' | 'paste' | 'pdf' | 'url') => void;
+  pasteText: string;
+  setPasteText: (t: string) => void;
+  onPasteContinue: () => void;
+  pdfResult: PdfExtractionResult | null;
+  setPdfResult: (r: PdfExtractionResult | null) => void;
+  onPdfExtracted: (r: PdfExtractionResult & { ok: true }) => void;
+  urlInput: string;
+  setUrlInput: (u: string) => void;
+  urlPolicy: UrlPolicyResult | null;
+  setUrlPolicy: (r: UrlPolicyResult | null) => void;
+  onUrlSaved: (normalized: string) => void;
+};
+
+function SourceStage(props: SourceStageProps) {
+  const {
+    method, setMethod, pasteText, setPasteText, onPasteContinue,
+    pdfResult, setPdfResult, onPdfExtracted,
+    urlInput, setUrlInput, urlPolicy, setUrlPolicy, onUrlSaved,
+  } = props;
+
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
+    setPdfResult(null);
+    setBusy(true);
+    const result = await extractPdfText(file, (p) =>
+      setProgress(
+        p.stage === 'reading' ? 'Reading the PDF…' : `Extracting — page ${p.currentPage} of ${p.totalPages}…`,
+      ),
+    );
+    setBusy(false);
+    if (result.ok) {
+      onPdfExtracted(result);
+    } else {
+      setPdfResult(result);
+    }
+  };
+
+  return (
+    <div className="source-stage">
+      <div className="intake-grid">
+        <button
+          type="button"
+          className={`intake-option glass-controls${method === 'manual' ? ' intake-option-active' : ''}`}
+          onClick={() => setMethod('manual')}
+        >
+          <span className="intake-icon" aria-hidden="true">✎</span>
+          <h3>Enter manually</h3>
+          <p>Type the course details yourself.</p>
+        </button>
+        <button
+          type="button"
+          className={`intake-option glass-controls${method === 'paste' ? ' intake-option-active' : ''}`}
+          onClick={() => setMethod('paste')}
+        >
+          <span className="intake-icon" aria-hidden="true">⎘</span>
+          <h3>Paste course text</h3>
+          <p>Paste an outline you're allowed to process.</p>
+        </button>
+        <button
+          type="button"
+          className={`intake-option glass-controls${method === 'pdf' ? ' intake-option-active' : ''}`}
+          onClick={() => setMethod('pdf')}
+        >
+          <span className="intake-icon" aria-hidden="true">⌁</span>
+          <h3>Upload a PDF</h3>
+          <p>Text is extracted in your browser.</p>
+        </button>
+        <button
+          type="button"
+          className={`intake-option glass-controls${method === 'url' ? ' intake-option-active' : ''}`}
+          onClick={() => setMethod('url')}
+        >
+          <span className="intake-icon" aria-hidden="true">⇗</span>
+          <h3>Enter a URL</h3>
+          <p>Keep a course link as a reference.</p>
+        </button>
+      </div>
+
+      {method === 'manual' && (
+        <p className="muted source-hint">
+          Everything continues on the next steps — every field except the title is optional.
+        </p>
+      )}
+
+      {method === 'paste' && (
+        <div className="source-panel">
+          <label htmlFor="paste-text" className="field-label">
+            Course text
+          </label>
+          <textarea
+            id="paste-text"
+            className="paste-area"
+            rows={8}
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            placeholder={'Module 1: Introduction\nLesson 1.1: Overview (30 minutes)\n…'}
+          />
+          <div className="wizard-inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={pasteText.trim().length === 0}
+              onClick={onPasteContinue}
+            >
+              Use this text →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {method === 'pdf' && (
+        <div className="source-panel">
+          <p className="muted">
+            The file stays on your device. Selectable-text PDFs up to 15 MB / 100 pages.
+          </p>
+          <label className="file-drop">
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => handleFile(e.target.files?.[0])}
+              disabled={busy}
+            />
+            <span>{busy ? progress : 'Choose a PDF file…'}</span>
+          </label>
+          {busy && (
+            <div className="state" role="status" aria-live="polite">{progress}</div>
+          )}
+          {pdfResult && !pdfResult.ok && (
+            <ErrorMessage
+              title="PDF could not be used"
+              message={pdfResult.message}
+              onRetry={() => setPdfResult(null)}
+            />
+          )}
+        </div>
+      )}
+
+      {method === 'url' && (
+        <div className="source-panel">
+          <p className="muted">
+            The address is checked locally before anything happens. LearnFlow does not
+            automatically fetch course pages in this version.
+          </p>
+          <label htmlFor="wiz-url" className="field-label">Course URL</label>
+          <input
+            id="wiz-url"
+            type="url"
+            placeholder="https://…"
+            value={urlInput}
+            onChange={(e) => {
+              setUrlInput(e.target.value);
+              setUrlPolicy(null);
+            }}
+          />
+          <div className="wizard-inline-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={urlInput.trim().length === 0}
+              onClick={() => setUrlPolicy(checkUrlPolicy(urlInput.trim()))}
+            >
+              Check link
+            </button>
+          </div>
+          {urlPolicy && (
+            <div className={`state ${urlPolicy.status === 'invalid_url' ? 'state-error' : 'state-notice'}`} role="status">
+              <p>{urlPolicy.message}</p>
+              {urlPolicy.normalizedUrl && (
+                <div className="wizard-inline-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => onUrlSaved(urlPolicy.normalizedUrl!)}
+                  >
+                    Save as reference & continue →
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ Stage 2: Details
+
+function DetailsStage({
+  draft,
+  setProvenanced,
+}: {
+  draft: CourseDraft;
+  setProvenanced: (key: ProvenancedKey, value: string | number | null) => void;
+}) {
+  return (
+    <div className="wizard-fields">
+      <div className="field">
+        <label htmlFor="wiz-title">Course title <span className="required">*</span></label>
+        <input
+          id="wiz-title"
+          type="text"
+          required
+          value={draft.title.value ?? ''}
+          onChange={(e) => setProvenanced('title', e.target.value || null)}
+        />
+        <ProvenanceChip provenance={draft.title.provenance} />
+      </div>
+
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor="wiz-provider">Provider or institution</label>
+          <input
+            id="wiz-provider"
+            type="text"
+            value={draft.provider.value ?? ''}
+            onChange={(e) => setProvenanced('provider', e.target.value || null)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="wiz-language">Language</label>
+          <input
+            id="wiz-language"
+            type="text"
+            placeholder="e.g. English"
+            value={draft.language.value ?? ''}
+            onChange={(e) => setProvenanced('language', e.target.value || null)}
+          />
+        </div>
+      </div>
+
+      <div className="field">
+        <label htmlFor="wiz-description">Description</label>
+        <textarea
+          id="wiz-description"
+          rows={4}
+          value={draft.description.value ?? ''}
+          onChange={(e) => setProvenanced('description', e.target.value || null)}
+        />
+      </div>
+
+      <div className="field">
+        <label htmlFor="wiz-format">Learning format</label>
+        <select
+          id="wiz-format"
+          value={draft.format.value ?? ''}
+          onChange={(e) => setProvenanced('format', e.target.value || null)}
+        >
+          <option value="">Unspecified</option>
+          <option value="self-paced">Self-paced online</option>
+          <option value="cohort">Cohort / scheduled</option>
+          <option value="hybrid">Hybrid</option>
+          <option value="in-person">In person</option>
+        </select>
+      </div>
+
+      {draft.sourceUrl && (
+        <p className="muted source-ref">
+          Course reference: <a href={draft.sourceUrl} target="_blank" rel="noreferrer noopener">{draft.sourceUrl}</a>
+          <br />Saved as a reference only — LearnFlow did not retrieve this page.
+        </p>
+      )}
+      {draft.sourceDocumentName && (
+        <p className="muted source-ref">Source document: {draft.sourceDocumentName} (processed locally)</p>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ Stage 3: Structure
+
+function StructureStage({
+  draft,
+  updateDraft,
+}: {
+  draft: CourseDraft;
+  updateDraft: (patch: Partial<CourseDraft>) => void;
+}) {
+  const { modules } = draft;
+
+  const addModule = () => {
+    const next: ModuleDraft = {
+      localId: nextLocalId('mod'),
+      title: '',
+      description: { value: null, provenance: 'unknown' },
+      sortOrder: modules.length,
+      estimatedMinutes: { value: null, provenance: 'unknown' },
+      tasks: [],
+    };
+    updateDraft({ modules: [...modules, next] });
+  };
+
+  const updateModule = (index: number, patch: Partial<ModuleDraft>) => {
+    updateDraft({ modules: modules.map((m, i) => (i === index ? { ...m, ...patch } : m)) });
+  };
+
+  const removeModule = (index: number) => {
+    updateDraft({
+      modules: modules.filter((_, i) => i !== index).map((m, i) => ({ ...m, sortOrder: i })),
+    });
+  };
+
+  const moveModule = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= modules.length) return;
+    const reordered = [...modules];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(target, 0, moved);
+    updateDraft({ modules: reordered.map((m, i) => ({ ...m, sortOrder: i })) });
+  };
+
+  return (
+    <div className="structure-stage">
+      <div className="modules-header">
+        <h3>Modules</h3>
+        <button type="button" className="btn btn-secondary" onClick={addModule}>
+          Add module
+        </button>
+      </div>
+
+      {modules.length === 0 && (
+        <p className="muted">No modules yet. Add at least one module or task before continuing.</p>
+      )}
+
+      {modules.map((mod, index) => (
+        <fieldset key={mod.localId} className="module-editor glass-inner">
+          <legend>Module {index + 1}</legend>
+          <div className="module-actions">
+            <div className="module-move">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => moveModule(index, -1)}
+                disabled={index === 0}
+                aria-label={`Move module ${index + 1} up`}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => moveModule(index, 1)}
+                disabled={index === modules.length - 1}
+                aria-label={`Move module ${index + 1} down`}
+              >
+                ↓
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => removeModule(index)}
+              aria-label={`Remove module ${index + 1}`}
+            >
+              Remove
+            </button>
+          </div>
+
+          <div className="field">
+            <label htmlFor={`w-mod-title-${mod.localId}`}>Module title</label>
+            <input
+              id={`w-mod-title-${mod.localId}`}
+              type="text"
+              value={mod.title}
+              onChange={(e) => updateModule(index, { title: e.target.value })}
+            />
+          </div>
+
+          <div className="field-grid">
+            <div className="field">
+              <label htmlFor={`w-mod-desc-${mod.localId}`}>Description</label>
+              <input
+                id={`w-mod-desc-${mod.localId}`}
+                type="text"
+                value={mod.description.value ?? ''}
+                onChange={(e) =>
+                  updateModule(index, {
+                    description: { value: e.target.value || null, provenance: 'user_entered' },
+                  })
+                }
+              />
+            </div>
+            <div className="field">
+              <label htmlFor={`w-mod-min-${mod.localId}`}>Estimated minutes</label>
+              <input
+                id={`w-mod-min-${mod.localId}`}
+                type="number"
+                min={0}
+                step={5}
+                value={mod.estimatedMinutes.value ?? ''}
+                onChange={(e) =>
+                  updateModule(index, {
+                    estimatedMinutes: {
+                      value: e.target.value === '' ? null : Number(e.target.value),
+                      provenance: 'user_entered',
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <TaskListEditor
+            tasks={mod.tasks}
+            onChange={(tasks) => updateModule(index, { tasks })}
+          />
+        </fieldset>
+      ))}
+    </div>
+  );
+}
+
+function TaskListEditor({
+  tasks,
+  onChange,
+}: {
+  tasks: TaskDraft[];
+  onChange: (tasks: TaskDraft[]) => void;
+}) {
+  const addTask = () => {
+    onChange([
+      ...tasks,
+      {
+        localId: nextLocalId('task'),
+        title: '',
+        sortOrder: tasks.length,
+        estimatedMinutes: { value: null, provenance: 'unknown' },
+        dueDate: { value: null, provenance: 'unknown' },
+        sourcePage: null,
+        completedMinutes: 0,
+      },
+    ]);
+  };
+
+  const updateTask = (index: number, patch: Partial<TaskDraft>) => {
+    onChange(tasks.map((t, i) => (i === index ? { ...t, ...patch } : t)));
+  };
+
+  const removeTask = (index: number) => {
+    onChange(tasks.filter((_, i) => i !== index).map((t, i) => ({ ...t, sortOrder: i })));
+  };
+
+  return (
+    <div className="task-list">
+      <div className="task-list-header">
+        <h4>Lessons / assignments</h4>
+        <button type="button" className="btn btn-secondary" onClick={addTask}>
+          Add task
+        </button>
+      </div>
+      {tasks.length === 0 && <p className="muted">No tasks in this module yet.</p>}
+      {tasks.map((task, index) => (
+        <div key={task.localId} className="task-editor-row">
+          <div className="field">
+            <label htmlFor={`w-task-${task.localId}`}>Task {index + 1}</label>
+            <input
+              id={`w-task-${task.localId}`}
+              type="text"
+              value={task.title}
+              onChange={(e) => updateTask(index, { title: e.target.value })}
+            />
+          </div>
+          <div className="field task-minutes">
+            <label htmlFor={`w-task-min-${task.localId}`}>Minutes</label>
+            <input
+              id={`w-task-min-${task.localId}`}
+              type="number"
+              min={0}
+              step={5}
+              value={task.estimatedMinutes.value ?? ''}
+              onChange={(e) =>
+                updateTask(index, {
+                  estimatedMinutes: {
+                    value: e.target.value === '' ? null : Number(e.target.value),
+                    provenance: 'user_entered',
+                  },
+                })
+              }
+            />
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost task-remove"
+            onClick={() => removeTask(index)}
+            aria-label={`Remove task ${index + 1}`}
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ Stage 4: Workload
+
+function WorkloadStage({
+  draft,
+  setProvenanced,
+}: {
+  draft: CourseDraft;
+  setProvenanced: (key: ProvenancedKey, value: string | number | null) => void;
+}) {
+  return (
+    <div className="wizard-fields">
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor="w-hours">Estimated total study hours</label>
+          <input
+            id="w-hours"
+            type="number"
+            min={0}
+            step={1}
+            value={draft.estimatedTotalMinutes.value !== null ? draft.estimatedTotalMinutes.value / 60 : ''}
+            onChange={(e) => {
+              const hours = e.target.value === '' ? null : Number(e.target.value);
+              setProvenanced('estimatedTotalMinutes', hours === null ? null : Math.round(hours * 60));
+            }}
+          />
+          <ProvenanceChip provenance={draft.estimatedTotalMinutes.provenance} />
+        </div>
+        <div className="field">
+          <label htmlFor="w-weekly">Estimated weekly workload hours</label>
+          <input
+            id="w-weekly"
+            type="number"
+            min={0}
+            step={1}
+            value={draft.weeklyWorkloadMinutes.value !== null ? draft.weeklyWorkloadMinutes.value / 60 : ''}
+            onChange={(e) => {
+              const hours = e.target.value === '' ? null : Number(e.target.value);
+              setProvenanced('weeklyWorkloadMinutes', hours === null ? null : Math.round(hours * 60));
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor="w-start">Course start date</label>
+          <input
+            id="w-start"
+            type="date"
+            value={draft.startDate.value ?? ''}
+            onChange={(e) => setProvenanced('startDate', e.target.value || null)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="w-end">Course end date</label>
+          <input
+            id="w-end"
+            type="date"
+            value={draft.endDate.value ?? ''}
+            onChange={(e) => setProvenanced('endDate', e.target.value || null)}
+          />
+        </div>
+      </div>
+
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor="w-target">Target completion date</label>
+          <input
+            id="w-target"
+            type="date"
+            value={draft.targetCompletionDate.value ?? ''}
+            onChange={(e) => setProvenanced('targetCompletionDate', e.target.value || null)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="w-assessment">Assessment / assignment deadline</label>
+          <input
+            id="w-assessment"
+            type="date"
+            value={draft.assessmentDeadline.value ?? ''}
+            onChange={(e) => setProvenanced('assessmentDeadline', e.target.value || null)}
+          />
+        </div>
+      </div>
+
+      <div className="field">
+        <label htmlFor="w-prereq">Prerequisites & other constraints</label>
+        <textarea
+          id="w-prereq"
+          rows={3}
+          value={draft.prerequisites.value ?? ''}
+          onChange={(e) => setProvenanced('prerequisites', e.target.value || null)}
+        />
+      </div>
+
+      <p className="muted">Unknown estimates and dates stay blank — nothing is invented.</p>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ Stage 5: Review
+
+function ReviewStage({
+  draft,
+  mode,
+  jumpTo,
+}: {
+  draft: CourseDraft;
+  mode: WizardMode;
+  jumpTo: (target: number) => void;
+}) {
+  const rows: { label: string; value: string; provenance: string; step: number }[] = [
+    {
+      label: 'Title',
+      value: draft.title.value ?? '—',
+      provenance: draft.title.provenance,
+      step: 1,
+    },
+    {
+      label: 'Provider',
+      value: draft.provider.value ?? 'Not specified',
+      provenance: draft.provider.provenance,
+      step: 1,
+    },
+    {
+      label: 'Description',
+      value: draft.description.value ? draft.description.value.slice(0, 120) + (draft.description.value.length > 120 ? '…' : '') : 'Not specified',
+      provenance: draft.description.provenance,
+      step: 1,
+    },
+    {
+      label: 'Format',
+      value: draft.format.value ?? 'Unspecified',
+      provenance: draft.format.provenance,
+      step: 1,
+    },
+    {
+      label: 'Language',
+      value: draft.language.value ?? 'Unspecified',
+      provenance: draft.language.provenance,
+      step: 1,
+    },
+    {
+      label: 'Total estimate',
+      value: draft.estimatedTotalMinutes.value !== null ? `${Math.round(draft.estimatedTotalMinutes.value / 60)} hours` : 'No estimate',
+      provenance: draft.estimatedTotalMinutes.provenance,
+      step: 3,
+    },
+    {
+      label: 'Weekly workload',
+      value: draft.weeklyWorkloadMinutes.value !== null ? `${Math.round(draft.weeklyWorkloadMinutes.value / 60)} hours` : 'No estimate',
+      provenance: draft.weeklyWorkloadMinutes.provenance,
+      step: 3,
+    },
+    {
+      label: 'Starts',
+      value: draft.startDate.value ?? 'Unknown',
+      provenance: draft.startDate.provenance,
+      step: 3,
+    },
+    {
+      label: 'Ends',
+      value: draft.endDate.value ?? 'Unknown',
+      provenance: draft.endDate.provenance,
+      step: 3,
+    },
+    {
+      label: 'Assessment deadline',
+      value: draft.assessmentDeadline.value ?? 'Unknown',
+      provenance: draft.assessmentDeadline.provenance,
+      step: 3,
+    },
+  ];
+
+  const taskCount = draft.modules.reduce((sum, m) => sum + m.tasks.length, 0);
+
+  return (
+    <div className="review-stage">
+      <div className="glass-inner review-section">
+        <div className="review-section-header">
+          <h3>Course details</h3>
+          <button type="button" className="link" onClick={() => jumpTo(1)}>Edit</button>
+        </div>
+        <dl className="review-list">
+          {rows.slice(0, 5).map((row) => (
+            <ReviewRow key={row.label} row={row} />
+          ))}
+        </dl>
+      </div>
+
+      <div className="glass-inner review-section">
+        <div className="review-section-header">
+          <h3>Structure — {draft.modules.length} module{draft.modules.length === 1 ? '' : 's'}, {taskCount} task{taskCount === 1 ? '' : 's'}</h3>
+          <button type="button" className="link" onClick={() => jumpTo(2)}>Edit</button>
+        </div>
+        {draft.modules.map((mod, i) => (
+          <div key={mod.localId} className="review-module">
+            <p className="review-module-title">
+              Module {i + 1}: {mod.title || <em>(untitled)</em>}
+              {mod.estimatedMinutes.value !== null && (
+                <span className="muted"> · {mod.estimatedMinutes.value} min</span>
+              )}
+            </p>
+            <ul className="task-view-list">
+              {mod.tasks.map((task) => (
+                <li key={task.localId}>
+                  <span className="task-view-title">{task.title || <em>(untitled)</em>}</span>
+                  <span className="task-view-meta muted">
+                    {task.estimatedMinutes.value !== null ? `${task.estimatedMinutes.value} min` : 'no estimate'}
+                    {task.dueDate.value ? ` · due ${task.dueDate.value}` : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {draft.modules.length === 0 && <p className="muted">No modules.</p>}
+      </div>
+
+      <div className="glass-inner review-section">
+        <div className="review-section-header">
+          <h3>Workload & timeline</h3>
+          <button type="button" className="link" onClick={() => jumpTo(3)}>Edit</button>
+        </div>
+        <dl className="review-list">
+          {rows.slice(5).map((row) => (
+            <ReviewRow key={row.label} row={row} />
+          ))}
+        </dl>
+      </div>
+
+      {mode === 'edit' && (
+        <p className="muted">Saving applies your changes to the existing course — no duplicate records are created.</p>
+      )}
+    </div>
+  );
+}
+
+function ReviewRow({ row }: { row: { label: string; value: string; provenance: string } }) {
+  return (
+    <div className="review-row">
+      <dt>{row.label}</dt>
+      <dd>
+        <span className="review-value">{row.value}</span>
+        <span className="chip chip-provenance">{PROVENANCE_LABELS[row.provenance] ?? 'Unspecified'}</span>
+      </dd>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ AI panel
+
+function AiPanel({
+  state,
+  text,
+  consent,
+  error,
+  available,
+  onConsent,
+  onRun,
+  onText,
+  onSkip,
+}: {
+  state: 'offer' | 'running' | 'error';
+  text: string;
+  consent: boolean;
+  error: string | null;
+  available: boolean;
+  onConsent: (v: boolean) => void;
+  onRun: () => void;
+  onText: (v: string) => void;
+  onSkip: () => void;
+}) {
+  return (
+    <div className="glass-container ai-panel">
+      <div className="glass-inner">
+        <h3>Structure with AI</h3>
+        <p className="muted">Optional — you can fill everything in yourself.</p>
+        {!available && (
+          <p className="form-notice">AI structuring is not available right now. Continue manually.</p>
+        )}
+        {available && (
+          <>
+            <div className="field">
+              <label htmlFor="wiz-ai-text">Source text</label>
+              <textarea
+                id="wiz-ai-text"
+                rows={5}
+                value={text}
+                onChange={(e) => onText(e.target.value)}
+              />
+            </div>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => onConsent(e.target.checked)}
+                disabled={state === 'running'}
+              />
+              <span>
+                I have the right to process this text and consent to sending it to the
+                configured AI provider (Google Gemini) for structuring.
+              </span>
+            </label>
+            {state === 'error' && error && <ErrorMessage message={error} />}
+            <div className="wizard-inline-actions">
+              <button type="button" className="btn btn-ghost" onClick={onSkip}>
+                Skip — I'll enter it myself
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!consent || state === 'running' || text.trim().length === 0}
+                onClick={onRun}
+              >
+                {state === 'running' ? 'Structuring…' : 'Structure with AI'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ helpers
+
+type ProvenancedField = { value: string | number | null; provenance: string };
+type ProvenancedKey = {
+  [K in keyof CourseDraft]: CourseDraft[K] extends ProvenancedField ? K : never;
+}[keyof CourseDraft];
+
+function ProvenanceChip({ provenance }: { provenance: string }) {
+  return <span className="chip chip-provenance">{PROVENANCE_LABELS[provenance] ?? 'Unspecified'}</span>;
+}
+
+function rebuildDraft(data: {
+  course: {
+    title: string; provider: string | null; description: string | null; language: string | null;
+    format: string | null; prerequisites: string | null; startDate: string | null;
+    endDate: string | null; targetCompletionDate: string | null; assessmentDeadline: string | null;
+    estimatedTotalMinutes: number | null; weeklyWorkloadMinutes: number | null;
+    sourceType: string; sourceUrl: string | null; sourceDocumentName: string | null;
+  };
+  modules: { id: string; title: string; description: string | null; estimatedMinutes: number | null }[];
+  tasks: { id: string; moduleId: string | null; title: string; estimatedMinutes: number | null; dueDate: string | null; sourcePage: number | null; completedMinutes: number }[];
+}): CourseDraft {
+  const base = emptyManualDraft();
+  const user = 'user_entered' as const;
+  return {
+    ...base,
+    sourceType: (data.course.sourceType as CourseDraft['sourceType']) ?? 'manual',
+    sourceUrl: data.course.sourceUrl,
+    sourceDocumentName: data.course.sourceDocumentName,
+    title: { value: data.course.title, provenance: user },
+    provider: { value: data.course.provider, provenance: user },
+    description: { value: data.course.description, provenance: user },
+    language: { value: data.course.language, provenance: user },
+    format: { value: data.course.format, provenance: user },
+    prerequisites: { value: data.course.prerequisites, provenance: user },
+    startDate: { value: data.course.startDate, provenance: user },
+    endDate: { value: data.course.endDate, provenance: user },
+    targetCompletionDate: { value: data.course.targetCompletionDate, provenance: user },
+    assessmentDeadline: { value: data.course.assessmentDeadline, provenance: user },
+    estimatedTotalMinutes: { value: data.course.estimatedTotalMinutes, provenance: user },
+    weeklyWorkloadMinutes: { value: data.course.weeklyWorkloadMinutes, provenance: user },
+    modules: data.modules.map((m, i) => ({
+      localId: m.id,
+      title: m.title,
+      description: { value: m.description, provenance: user },
+      sortOrder: i,
+      estimatedMinutes: { value: m.estimatedMinutes, provenance: user },
+      tasks: data.tasks
+        .filter((t) => t.moduleId === m.id)
+        .map((t, j) => ({
+          localId: t.id,
+          title: t.title,
+          sortOrder: j,
+          estimatedMinutes: { value: t.estimatedMinutes, provenance: user },
+          dueDate: { value: t.dueDate, provenance: user },
+          sourcePage: t.sourcePage,
+          completedMinutes: t.completedMinutes,
+        })),
+    })),
+  };
+}

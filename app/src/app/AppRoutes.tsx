@@ -10,7 +10,7 @@ import SettingsPage from '../pages/SettingsPage';
 import SignInPage from '../pages/SignInPage';
 import CoursesPage from '../pages/courses/CoursesPage';
 import CourseIntakePage from '../pages/courses/CourseIntakePage';
-import CourseReviewPage from '../pages/courses/CourseReviewPage';
+import CourseWizardPage from '../pages/courses/CourseWizardPage';
 import CourseDetailPage from '../pages/courses/CourseDetailPage';
 
 export function AppRoutes() {
@@ -38,9 +38,10 @@ export function AppRoutes() {
         <Route index element={<DashboardPage />} />
         <Route path="courses" element={<CoursesPage />} />
         <Route path="courses/new" element={<CourseIntakePage />} />
-        <Route path="courses/new/review" element={<CourseReviewPage />} />
+        <Route path="courses/new/wizard" element={<CourseWizardPage />} />
+        <Route path="courses/new/review" element={<CourseWizardPage />} />
         <Route path="courses/:courseId" element={<CourseDetailPage />} />
-        <Route path="courses/:courseId/edit" element={<CourseReviewPage />} />
+        <Route path="courses/:courseId/edit" element={<CourseWizardPage />} />
         <Route path="planner" element={<PlannerPage />} />
         <Route path="focus" element={<FocusPage />} />
         <Route path="settings" element={<SettingsPage />} />

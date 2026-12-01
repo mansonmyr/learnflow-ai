@@ -20,7 +20,7 @@ export default function CourseIntakePage() {
   const [urlPolicy, setUrlPolicy] = useState<UrlPolicyResult | null>(null);
 
   const startEditor = (params: URLSearchParams) => {
-    navigate(`/courses/new/review?${params.toString()}`);
+    navigate(`/courses/new/wizard?${params.toString()}`);
   };
 
   const handlePasteContinue = () => {

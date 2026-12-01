@@ -1,144 +1,237 @@
 /* ============================================================
-   LearnFlow AI — Liquid Glass-inspired design system
+   LearnFlow AI — Pearl White Liquid Glass design system
    ============================================================
-   A web/PWA interpretation of translucent, layered materials
-   (inspired by modern macOS/iPadOS aesthetics), with readability
-   and accessibility as hard constraints.
+   Layered translucent materials inspired by Apple's Liquid Glass
+   aesthetics, implemented with web CSS. Pearl White is the default
+   appearance; a dark alternative remains available.
 
-   Material classes:
-     .glass-navigation  — floating translucent nav rail/header
-     .glass-toolbar     — contextual toolbar strips
-     .glass-popover     — dropdowns, menus, tooltips
+   The glass look is built from three visual layers:
+   1. An outer translucent tint with backdrop blur + saturation
+      (frosted diffusion of the ambient background).
+   2. A visible translucent border stroke (soft silver).
+   3. An inset white highlight (refraction-like top edge) plus a
+      soft diffused drop shadow.
+
+   Materials:
+     .glass-container   — outer floating glass container
+     .glass-inner       — translucent inner glass surface
+     .glass-navigation  — floating nav rail / bottom bar
+     .glass-toolbar     — contextual toolbar strip
+     .glass-stepper     — step indicator
+     .glass-controls    — buttons / interactive controls
+     .glass-popover     — dropdowns, menus
      .glass-modal       — modal dialog surfaces
-     .glass-surface     — subtle dashboard summary panels
      .solid-surface     — readable content surfaces (near-opaque)
 
-   Design tokens are CSS variables so materials stay consistent
-   and can be tuned globally. Fallbacks: if backdrop-filter is
-   unsupported, materials fall back to near-opaque backgrounds.
+   Fallbacks: without backdrop-filter support, materials become
+   near-opaque. prefers-reduced-transparency disables all glass.
    ============================================================ */
 
 :root {
-  /* --- Material tuning --- */
-  --glass-blur: 24px;
-  --glass-blur-strong: 40px;
+  /* --- Pearl ambient background --- */
+  --pearl-bg: #f2f3f5;
+  --pearl-bg-soft: #f6f7f7;
+
+  /* --- Glass tuning --- */
+  --glass-blur: 26px;
+  --glass-blur-strong: 36px;
   --glass-saturation: 160%;
 
-  --glass-tint-light: rgba(255, 255, 255, 0.62);
-  --glass-tint-light-strong: rgba(255, 255, 255, 0.72);
-  --glass-tint-dark: rgba(22, 28, 40, 0.62);
-  --glass-tint-dark-strong: rgba(22, 28, 40, 0.74);
+  /* Outer glass tint: translucent pearl white */
+  --glass-tint: rgba(255, 255, 255, 0.42);
+  /* Inner surface tint: distinct second layer */
+  --glass-tint-inner: rgba(228, 234, 246, 0.62);
 
-  --glass-border-light: rgba(255, 255, 255, 0.55);
-  --glass-border-dark: rgba(255, 255, 255, 0.12);
+  /* Visible translucent borders */
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-border-outer: rgba(140, 155, 180, 0.45);
+  --glass-border-inner-hi: rgba(255, 255, 255, 0.95);
 
+  /* Soft diffused shadow (no heavy dark outlines) */
+  --glass-shadow:
+    0 2px 6px rgba(70, 84, 110, 0.05),
+    0 12px 40px rgba(70, 84, 110, 0.10);
+  --glass-shadow-float:
+    0 4px 10px rgba(70, 84, 110, 0.07),
+    0 20px 60px rgba(70, 84, 110, 0.14);
+
+  /* Refraction-like top highlight */
   --glass-highlight: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.35) 0%,
-    rgba(255, 255, 255, 0.06) 30%,
-    rgba(255, 255, 255, 0) 70%
+    168deg,
+    rgba(255, 255, 255, 0.65) 0%,
+    rgba(255, 255, 255, 0.14) 28%,
+    rgba(255, 255, 255, 0) 55%
+  );
+  /* Bottom reflection */
+  --glass-underlight: linear-gradient(
+    12deg,
+    rgba(255, 255, 255, 0) 70%,
+    rgba(255, 255, 255, 0.22) 100%
   );
 
-  --glass-shadow: 0 8px 32px rgba(15, 23, 42, 0.12),
-    0 2px 8px rgba(15, 23, 42, 0.08);
+  /* Ice-blue / lavender ambient lights (set in index.css background) */
+  --glass-radius: 20px;
+  --glass-radius-sm: 14px;
+  --glass-radius-xs: 10px;
 
-  --radius-sm: 10px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
-  --radius-xl: 28px;
-
-  --transition-fast: 150ms cubic-bezier(0.25, 0.1, 0.25, 1);
-  --transition-medium: 280ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-/* --- Backdrop-filter capability detection --- */
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  :root {
-    --has-backdrop: 1;
-  }
+  --transition-glass: 200ms cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
 /* ============================================================
-   Base surfaces
+   Ambient pearl background (light default)
    ============================================================ */
 
-.solid-surface {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow);
+.app-ambient {
+  background:
+    radial-gradient(46rem 30rem at 8% -4%, rgba(150, 186, 255, 0.30), transparent 60%),
+    radial-gradient(40rem 26rem at 98% 10%, rgba(198, 186, 255, 0.34), transparent 56%),
+    radial-gradient(42rem 30rem at 55% 112%, rgba(173, 216, 255, 0.22), transparent 58%),
+    linear-gradient(180deg, #f7f8f9 0%, #ebeef2 100%);
 }
 
 /* ============================================================
-   Glass materials (light + dark)
+   Core glass material recipe
    ============================================================ */
 
-.glass-surface,
+.glass-container,
+.glass-inner,
 .glass-navigation,
 .glass-toolbar,
+.glass-stepper,
+.glass-controls,
 .glass-popover,
 .glass-modal {
   position: relative;
-  border-radius: var(--radius-md);
   isolation: isolate;
+  border-radius: var(--glass-radius);
 }
 
-/* Fallback tint when backdrop-filter is unavailable. */
+/* --- Base (fallback without backdrop-filter): near-opaque pearl --- */
+.glass-container,
+.glass-inner,
 .glass-navigation,
 .glass-toolbar,
+.glass-stepper,
+.glass-controls,
 .glass-popover,
-.glass-modal,
-.glass-surface {
-  background: var(--surface);
+.glass-modal {
+  background: rgba(252, 253, 254, 0.96);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-shadow);
 }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .glass-surface {
-    background: var(--glass-tint-light);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-    border: 1px solid var(--glass-border-light);
-    box-shadow: var(--glass-shadow);
+  /* Outer container: strongest glass */
+  .glass-container {
+    background: var(--glass-tint);
+    -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    border: 1px solid var(--glass-border);
+    /* Clearly visible glass edge: outer silver ring + inner white inset */
+    box-shadow:
+      var(--glass-shadow-float),
+      inset 0 0 0 1.5px rgba(255, 255, 255, 0.85),
+      0 0 0 1.5px rgba(130, 148, 178, 0.45);
   }
 
+  /* Inner surface: distinct frosted layer with visible edge */
+  .glass-inner {
+    background: var(--glass-tint-inner);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    box-shadow:
+      inset 0 1px 2px rgba(255, 255, 255, 0.95),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.4),
+      0 2px 6px rgba(70, 84, 110, 0.08);
+    border-radius: var(--glass-radius-sm);
+  }
+
+  /* Floating navigation */
   .glass-navigation {
-    background: var(--glass-tint-light-strong);
+    background: rgba(255, 255, 255, 0.6);
     -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
     backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
-    border: 1px solid var(--glass-border-light);
-    box-shadow: var(--glass-shadow);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      var(--glass-shadow-float),
+      inset 0 1px 1px rgba(255, 255, 255, 0.8);
   }
 
+  /* Toolbar strip */
   .glass-toolbar {
-    background: var(--glass-tint-light-strong);
+    background: rgba(255, 255, 255, 0.55);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-    border: 1px solid var(--glass-border-light);
-    box-shadow: var(--glass-shadow);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      var(--glass-shadow),
+      inset 0 1px 1px rgba(255, 255, 255, 0.85);
   }
 
+  /* Step indicator */
+  .glass-stepper {
+    background: rgba(255, 255, 255, 0.42);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.8);
+  }
+
+  /* Buttons / interactive controls */
+  .glass-controls {
+    background: rgba(255, 255, 255, 0.55);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+    backdrop-filter: blur(14px) saturate(150%);
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.9),
+      0 2px 6px rgba(70, 84, 110, 0.08);
+    transition: background-color var(--transition-glass),
+      box-shadow var(--transition-glass),
+      transform var(--transition-glass);
+  }
+
+  .glass-controls:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.72);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 1),
+      0 4px 12px rgba(70, 84, 110, 0.12);
+  }
+
+  .glass-controls:active:not(:disabled) {
+    transform: translateY(0.5px);
+  }
+
+  /* Popovers */
   .glass-popover {
-    background: var(--glass-tint-light-strong);
+    background: rgba(255, 255, 255, 0.68);
     -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
     backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
-    border: 1px solid var(--glass-border-light);
-    box-shadow: 0 16px 48px rgba(15, 23, 42, 0.18);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      0 16px 48px rgba(70, 84, 110, 0.16),
+      inset 0 1px 1px rgba(255, 255, 255, 0.9);
   }
 
+  /* Modals: more opaque for focus, still glassy at the edges */
   .glass-modal {
-    background: rgba(255, 255, 255, 0.82);
+    background: rgba(252, 253, 254, 0.8);
     -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
     backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
-    border: 1px solid var(--glass-border-light);
-    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    box-shadow:
+      0 24px 64px rgba(70, 84, 110, 0.2),
+      inset 0 1px 1px rgba(255, 255, 255, 0.95);
   }
 }
 
-/* --- Light "top edge" reflective highlight on floating materials --- */
+/* --- Refraction highlights on floating materials --- */
+.glass-container::before,
 .glass-navigation::before,
 .glass-toolbar::before,
-.glass-popover::before,
-.glass-modal::before {
+.glass-modal::before,
+.glass-popover::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -146,38 +239,77 @@
   background: var(--glass-highlight);
   pointer-events: none;
   z-index: -1;
-  opacity: 0.7;
+}
+
+.glass-container::after,
+.glass-navigation::after,
+.glass-toolbar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-underlight);
+  pointer-events: none;
+  z-index: -1;
 }
 
 /* ============================================================
-   Dark appearance
+   Dark alternative appearance (opt-in via OS preference)
    ============================================================ */
 
 @media (prefers-color-scheme: dark) {
+  :root {
+    --glass-tint: rgba(30, 36, 50, 0.55);
+    --glass-tint-inner: rgba(38, 45, 62, 0.4);
+    --glass-border: rgba(255, 255, 255, 0.16);
+    --glass-border-outer: rgba(255, 255, 255, 0.1);
+    --glass-border-inner-hi: rgba(255, 255, 255, 0.25);
+    --glass-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.2),
+      0 12px 40px rgba(0, 0, 0, 0.3);
+    --glass-shadow-float:
+      0 4px 10px rgba(0, 0, 0, 0.25),
+      0 20px 60px rgba(0, 0, 0, 0.4);
+    --glass-highlight: linear-gradient(
+      168deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(255, 255, 255, 0.04) 30%,
+      rgba(255, 255, 255, 0) 55%
+    );
+    --glass-underlight: linear-gradient(
+      12deg,
+      rgba(255, 255, 255, 0) 75%,
+      rgba(255, 255, 255, 0.06) 100%
+    );
+  }
+
+  .app-ambient {
+    background:
+      radial-gradient(52rem 34rem at 10% 0%, rgba(70, 100, 180, 0.18), transparent 62%),
+      radial-gradient(44rem 30rem at 96% 14%, rgba(110, 90, 200, 0.14), transparent 58%),
+      linear-gradient(180deg, #171a21 0%, #12141a 100%);
+  }
+
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    .glass-surface {
-      background: var(--glass-tint-dark);
-      border-color: var(--glass-border-dark);
+    .glass-controls {
+      background: rgba(40, 48, 66, 0.6);
+      border-color: rgba(255, 255, 255, 0.14);
+      box-shadow:
+        inset 0 1px 1px rgba(255, 255, 255, 0.1),
+        0 2px 6px rgba(0, 0, 0, 0.3);
     }
 
-    .glass-navigation,
-    .glass-toolbar,
+    .glass-controls:hover:not(:disabled) {
+      background: rgba(52, 62, 84, 0.7);
+    }
+
     .glass-popover {
-      background: var(--glass-tint-dark-strong);
-      border-color: var(--glass-border-dark);
+      background: rgba(34, 41, 56, 0.72);
     }
 
     .glass-modal {
-      background: rgba(26, 34, 48, 0.86);
-      border-color: var(--glass-border-dark);
+      background: rgba(28, 34, 48, 0.88);
     }
-  }
-
-  .glass-navigation::before,
-  .glass-toolbar::before,
-  .glass-popover::before,
-  .glass-modal::before {
-    opacity: 0.35;
   }
 }
 
@@ -186,21 +318,41 @@
    ============================================================ */
 
 @media (prefers-reduced-transparency: reduce) {
-  .glass-surface,
+  .glass-container,
+  .glass-inner,
   .glass-navigation,
   .glass-toolbar,
+  .glass-stepper,
+  .glass-controls,
   .glass-popover,
   .glass-modal {
-    background: var(--surface) !important;
+    background: rgba(252, 253, 254, 0.99) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
 
+  .glass-container::before,
+  .glass-container::after,
   .glass-navigation::before,
+  .glass-navigation::after,
   .glass-toolbar::before,
-  .glass-popover::before,
-  .glass-modal::before {
+  .glass-toolbar::after,
+  .glass-modal::before,
+  .glass-popover::before {
     display: none;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .glass-container,
+    .glass-inner,
+    .glass-navigation,
+    .glass-toolbar,
+    .glass-stepper,
+    .glass-controls,
+    .glass-popover,
+    .glass-modal {
+      background: rgba(26, 32, 45, 0.99) !important;
+    }
   }
 }
 
@@ -211,4 +363,34 @@
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+
+/* ============================================================
+   Manual theme override (data-theme attribute on <html>)
+   Wins over the OS prefers-color-scheme preference so the learner
+   can always choose Pearl White or Dark explicitly.
+   ============================================================ */
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="light"] .app-ambient {
+  background:
+    radial-gradient(46rem 30rem at 8% -4%, rgba(150, 186, 255, 0.30), transparent 60%),
+    radial-gradient(40rem 26rem at 98% 10%, rgba(198, 186, 255, 0.34), transparent 56%),
+    radial-gradient(42rem 30rem at 55% 112%, rgba(173, 216, 255, 0.22), transparent 58%),
+    linear-gradient(180deg, #f7f8f9 0%, #ebeef2 100%);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html[data-theme="dark"] .app-ambient {
+  background:
+    radial-gradient(52rem 34rem at 10% 0%, rgba(70, 100, 180, 0.18), transparent 62%),
+    radial-gradient(44rem 30rem at 96% 14%, rgba(110, 90, 200, 0.14), transparent 58%),
+    linear-gradient(180deg, #171a21 0%, #12141a 100%);
 }
