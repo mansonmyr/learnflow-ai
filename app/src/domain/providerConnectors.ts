@@ -41,7 +41,12 @@ export type DataUsePermission =
  * Permission facets (PART B): retrieval mechanism, technical availability and
  * each permission dimension are modelled separately so nothing is conflated.
  */
-export type RetrievalMechanism = 'official_api' | 'public_page_reader' | 'user_provided' | 'none';
+export type RetrievalMechanism =
+  | 'official_api' // documented, authorised API (e.g. Learn Platform API v1)
+  | 'public_catalog_endpoint' // publicly reachable catalogue endpoint, formal API status unverified
+  | 'public_page_reader'
+  | 'user_provided'
+  | 'none';
 
 export type PermissionStatus =
   | 'granted' // verified in writing / official docs
@@ -61,6 +66,7 @@ export type ProviderPermissions = {
 
 export type RetrievalMethod =
   | 'official_api'
+  | 'public_catalog_endpoint'
   | 'public_page_reader'
   | 'user_provided'
   | 'none';
@@ -340,15 +346,26 @@ async function fetchMicrosoftLearn(
 
   meta.retrievalMethod = 'official_api';
   meta.retrievedAt = new Date().toISOString();
-  // The Learn Platform API is officially documented and app-only access is
-  // the documented model — retrieval + metadata use are confirmed.
-  meta.aiProcessingPermitted = true;
+  // Facet audit against Microsoft APIs Terms of Use (Oct 2025) + Learn
+  // Platform API docs (app-only access documented):
+  //  - officialApiAuthorisation: GRANTED — the Learn Platform API is
+  //    officially documented with an app-only Entra access model.
+  //  - metadataStorage: GRANTED for catalogue metadata within the intended
+  //    usage scenario (ToU 3(b)(4) allows copies "necessary to enable an
+  //    intended usage scenario"; 5(b)/(c) require correction + deletion on
+  //    user request — implemented via course deletion).
+  //  - aiProcessing: NOT GRANTED by the ToU — sending API data to a
+  //    third-party AI service is outside the documented intended use and
+  //    ToU 3(b)(11) limits data use to granted permissions. Gated.
+  //  - distribution: RESTRICTED — ToU 3(b)(14) prohibits redistribution of
+  //    API data.
+  meta.aiProcessingPermitted = false;
   meta.dataUsePermission = 'confirmed_api';
   meta.permissions = {
-    officialApiAuthorisation: 'granted', // documented public API
-    metadataStorage: 'granted', // catalogue metadata use
-    aiProcessing: 'granted', // catalogue metadata, not lesson content
-    distribution: 'unverified', // redistribution terms not reviewed
+    officialApiAuthorisation: 'granted',
+    metadataStorage: 'granted',
+    aiProcessing: 'unverified', // needs explicit authorisation review
+    distribution: 'restricted', // ToU 3(b)(14)
   };
   return meta;
 }
@@ -475,7 +492,9 @@ async function fetchCoursera(_url: URL, courseId: string): Promise<UnifiedCourse
   // an authorised API is unconfirmed, and Developer Program terms have not
   // been accepted. Nothing is labelled 'permitted' or 'confirmed' until
   // written permission exists.
-  meta.retrievalMethod = 'official_api'; // mechanism only
+  // PART B: the catalogue endpoints are TECHNICALLY ACCESSIBLE but their
+  // formal API status is unverified — label the mechanism honestly.
+  meta.retrievalMethod = 'public_catalog_endpoint';
   meta.retrievedAt = new Date().toISOString();
   meta.aiProcessingPermitted = false;
   meta.dataUsePermission = 'unverified';
@@ -527,7 +546,8 @@ const COURSERA_ADAPTER: CourseProviderAdapter = {
   domains: ['coursera.org'],
   parseCourseId: (url) => url.pathname.match(/^\/learn\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
-    // Catalog API is live; the Developer Program Agreement governs data use.
+    // Catalog endpoints respond publicly, but they are NOT documented as an
+    // authorised Developer Program API; data use needs the agreement.
     officialApi: 'approval_required',
     publicPageReader: 'manual_import_only',
   },

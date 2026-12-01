@@ -648,6 +648,49 @@ const json = (body: ReaderResponse, status = 200) =>
     headers: { 'content-type': 'application/json' },
   });
 
+/**
+ * Credential preflight (GET): reports whether the Firebase service-account
+ * environment variables are present and parseable WITHOUT printing any
+ * credential value. Used by deployment verification.
+ */
+export async function credentialPreflight(): Promise<Response> {
+  const projectId = process.env.FIREBASE_SERVICE_ACCOUNT_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_SERVICE_ACCOUNT_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g, '\n');
+  const checks = {
+    projectIdPresent: Boolean(projectId),
+    clientEmailPresent: Boolean(clientEmail),
+    privateKeyPresent: Boolean(privateKey),
+    privateKeyFormatValid: Boolean(
+      privateKey?.includes('BEGIN PRIVATE KEY') && privateKey?.includes('END PRIVATE KEY'),
+    ),
+    // firebase-admin v12 works with the Firebase Admin SDK's minimum IAM
+    // roles: Firebase Admin (or Service Account User + Token Requestor on
+    // the service account). No credential values are returned.
+    adminInitialised: false,
+  };
+  try {
+    if (checks.projectIdPresent && checks.clientEmailPresent && checks.privateKeyFormatValid) {
+      if (getApps().length === 0) {
+        initializeApp({
+          credential: cert({
+            projectId: projectId!,
+            clientEmail: clientEmail!,
+            privateKey: privateKey!,
+          }),
+        });
+      }
+      checks.adminInitialised = true;
+    }
+  } catch {
+    checks.adminInitialised = false;
+  }
+  return new Response(JSON.stringify({ ok: checks.adminInitialised, checks }), {
+    status: checks.adminInitialised ? 200 : 503,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
 export default async function handler(request: Request): Promise<Response> {
   if (request.method !== 'POST') {
     return json({ ok: false, outcome: 'invalid_request', message: 'POST required.' }, 405);
