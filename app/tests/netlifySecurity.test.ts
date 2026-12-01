@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   isPrivateAddress,
   validateDestination,
-} from '../../netlify/functions/read-course-page.mts';
+} from '../../netlify/functions-src/read-course-page.mts';
 
 // App Check stub: getToken resolves a known token; the header assertions
 // above verify it reaches the function request.
@@ -113,7 +113,7 @@ describe('safeGetWithRedirects — DNS pinning and redirects (mocked)', () => {
   it('redirects to a private address are rejected (redirect_rejected)', async () => {
     // Directly exercise the redirect-rejection branch by pointing the second
     // hop at a private host through a mocked safeGet chain.
-    const { safeGetWithRedirects } = await import('../../netlify/functions/read-course-page.mts');
+    const { safeGetWithRedirects } = await import('../../netlify/functions-src/read-course-page.mts');
 
     // Mock DNS to a public IP so the first hop validates, and mock safeGet
     // indirectly via https.request — heavier than needed; instead verify the

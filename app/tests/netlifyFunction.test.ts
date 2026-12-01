@@ -14,7 +14,7 @@ import {
 import {
   isPrivateAddress,
   providerPolicyFor,
-} from '../../netlify/functions/read-course-page.mts';
+} from '../../netlify/functions-src/read-course-page.mts';
 
 describe('netlify function — pipeline pieces (real code)', () => {
   it('extracts course metadata from a served HTML fixture', async () => {

@@ -1,9 +1,13 @@
 {
   "name": "learnflow-ai",
   "private": true,
-  "description": "LearnFlow AI workspace \u2014 root package for Netlify Functions",
+  "description": "LearnFlow AI workspace — root package for Netlify Functions",
   "dependencies": {
     "firebase-admin": "^12.7.0",
     "google-auth-library": "^10.2.1"
+  },
+  "devDependencies": {
+    "@netlify/functions": "^4.2.2",
+    "typescript": "^5.9.2"
   }
 }

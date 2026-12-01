@@ -1,0 +1,1059 @@
+var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+  get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+}) : x)(function(x) {
+  if (typeof require !== "undefined") return require.apply(this, arguments);
+  throw Error('Dynamic require of "' + x + '" is not supported');
+});
+
+// netlify/functions-src/read-course-page.mts
+import {
+  initializeApp,
+  cert,
+  getApps
+} from "firebase-admin/app";
+import { getAppCheck } from "firebase-admin/app-check";
+import { getAuth } from "firebase-admin/auth";
+
+// netlify/functions-src/coursePageExtraction.ts
+var COURSE_SYLLABUS_MARKERS = /\b(module|lesson|week|unit|chapter|part \d|topic|session|assignment|lab \d|course outline|syllabus)\b/i;
+function extractJsonLdCourses(html) {
+  const courses = [];
+  const scriptRe = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = scriptRe.exec(html)) !== null) {
+    try {
+      const parsed = JSON.parse(match[1].trim());
+      const items = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && "@graph" in parsed ? parsed["@graph"] : [parsed];
+      for (const item of items) {
+        if (item && typeof item === "object") {
+          const obj = item;
+          const type = obj["@type"];
+          const types = Array.isArray(type) ? type : [type];
+          if (types.some((t) => typeof t === "string" && /course/i.test(t))) {
+            courses.push(obj);
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  return courses;
+}
+function jsonLdText(value) {
+  if (typeof value === "string") return value.trim() || null;
+  if (value && typeof value === "object") {
+    const obj = value;
+    if (typeof obj["name"] === "string") return obj["name"].trim() || null;
+    if (typeof obj["@value"] === "string") return obj["@value"].trim() || null;
+  }
+  return null;
+}
+function extractMetaContent(html, property) {
+  const re = new RegExp(
+    `<meta[^>]*(?:property|name)=["']${property}["'][^>]*content=["']([^"']*)["']`,
+    "i"
+  );
+  const alt = new RegExp(
+    `<meta[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']${property}["']`,
+    "i"
+  );
+  const m = html.match(re) ?? html.match(alt);
+  return m ? decodeHtmlEntities(m[1].trim()) || null : null;
+}
+function decodeHtmlEntities(text) {
+  return text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
+}
+function extractTitle(html) {
+  const og = extractMetaContent(html, "og:title");
+  if (og) return og;
+  const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (m) {
+    const raw = decodeHtmlEntities(m[1].trim());
+    return raw.split(/\s+[|–-]\s+/)[0].trim() || null;
+  }
+  return null;
+}
+function extractHeadings(html) {
+  const headings = [];
+  const re = /<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi;
+  let match;
+  while ((match = re.exec(html)) !== null) {
+    const text = decodeHtmlEntities(match[1].replace(/<[^>]*>/g, "").trim());
+    if (text && text.length > 2 && text.length < 200 && !headings.includes(text)) {
+      headings.push(text);
+    }
+  }
+  return headings.slice(0, 40);
+}
+function extractLanguage(html) {
+  const m = html.match(/<html[^>]*lang=["']([a-zA-Z-]+)["']/i);
+  return m ? m[1] : null;
+}
+function extractPageContent(html) {
+  const jsonLdCourses = extractJsonLdCourses(html);
+  const primary = jsonLdCourses[0];
+  let title = extractMetaContent(html, "og:title") ?? extractTitle(html);
+  let description = extractMetaContent(html, "og:description") ?? extractMetaContent(html, "description");
+  let language = extractLanguage(html);
+  let provider = null;
+  if (primary) {
+    const ldTitle = jsonLdText(primary["name"]);
+    const ldDescription = jsonLdText(primary["description"]);
+    if (ldTitle) title = ldTitle;
+    if (ldDescription) description = ldDescription;
+    const ldProvider = jsonLdText(primary["provider"]);
+    if (ldProvider) provider = ldProvider;
+    const inLanguage = primary["inLanguage"];
+    if (!language && typeof inLanguage === "string") language = inLanguage;
+  }
+  return {
+    title,
+    description,
+    provider,
+    hasStructuredData: Boolean(primary),
+    headings: extractHeadings(html),
+    language
+  };
+}
+
+// netlify/functions-src/providerConnectors.ts
+function emptyUnifiedMetadata(url) {
+  return {
+    title: { value: null, provenance: "unverified" },
+    description: { value: null, provenance: "unverified" },
+    instructors: { value: [], provenance: "unverified" },
+    institution: { value: null, provenance: "unverified" },
+    language: { value: null, provenance: "unverified" },
+    durationMinutes: { value: null, provenance: "unverified" },
+    learningObjectives: { value: [], provenance: "unverified" },
+    modules: { value: [], provenance: "unverified" },
+    lessons: { value: [], provenance: "unverified" },
+    sourceUrl: url,
+    sourceProvider: null,
+    retrievalMethod: "none",
+    retrievalMechanism: "none",
+    retrievedAt: null,
+    aiProcessingPermitted: false,
+    dataUsePermission: "unverified",
+    permissions: {
+      officialApiAuthorisation: "unverified",
+      metadataStorage: "unverified",
+      aiProcessing: "unverified",
+      distribution: "unverified"
+    }
+  };
+}
+function findAdapter(hostname) {
+  const host = hostname.toLowerCase();
+  for (const adapter of PROVIDER_ADAPTERS) {
+    if (adapter.domains.some((d) => host === d || host.endsWith(`.${d}`))) {
+      return adapter;
+    }
+  }
+  return null;
+}
+function adapterFor(hostname) {
+  return findAdapter(hostname) ?? GENERIC_ADAPTER;
+}
+var LEARN_API_BASE = "https://learn.microsoft.com/api/v1";
+var LEARN_API_VERSION = "2023-11-01-preview";
+var LEARN_TOKEN_SCOPE = "https://learn.microsoft.com/.default";
+var LEARN_TOKEN_URL = "https://login.microsoftonline.com";
+var learnTokenCache = null;
+function serverEnv(name) {
+  const proc = globalThis.process;
+  return proc?.env?.[name];
+}
+async function getLearnAccessToken() {
+  const tenantId = serverEnv("MSLEARN_TENANT_ID");
+  const clientId = serverEnv("MSLEARN_CLIENT_ID");
+  const clientSecret = serverEnv("MSLEARN_CLIENT_SECRET");
+  if (!tenantId || !clientId || !clientSecret) {
+    throw new Error("MSLEARN_CREDENTIALS_MISSING");
+  }
+  if (learnTokenCache && Date.now() < learnTokenCache.expiresAt - 6e4) {
+    return learnTokenCache.token;
+  }
+  const response = await fetch(`${LEARN_TOKEN_URL}/${tenantId}/oauth2/v2.0/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: LEARN_TOKEN_SCOPE
+    })
+  });
+  if (!response.ok) {
+    throw new Error("MSLEARN_AUTH_FAILED");
+  }
+  const data = await response.json();
+  learnTokenCache = {
+    token: data.access_token,
+    expiresAt: Date.now() + data.expires_in * 1e3
+  };
+  return data.access_token;
+}
+async function learnApiGet(path) {
+  const token = await getLearnAccessToken();
+  const response = await fetch(
+    `${LEARN_API_BASE}${path}?api-version=${LEARN_API_VERSION}&locale=en-us`,
+    { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } }
+  );
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("MSLEARN_AUTH_FAILED");
+  }
+  if (!response.ok) {
+    throw new Error(`MSLEARN_API_HTTP_${response.status}`);
+  }
+  return await response.json();
+}
+async function fetchMicrosoftLearn(url, courseId) {
+  if (!courseId) throw new Error("MSLEARN_NOT_FOUND");
+  const path = url.pathname.toLowerCase();
+  const isUnit = path.includes("/units/");
+  const isPath = path.includes("/learning-paths/") || path.includes("/paths/");
+  let endpoint = isUnit ? "units" : isPath ? "learning-paths" : "modules";
+  let resourceId = courseId;
+  const direct = await learnApiGet(`/${endpoint}/${resourceId}`).catch(() => null);
+  let item = direct;
+  if (!item) {
+    const resolvedId = await resolveLearnUid(endpoint, courseId);
+    if (!resolvedId) throw new Error("MSLEARN_NOT_FOUND");
+    resourceId = resolvedId;
+    item = await learnApiGet(`/${endpoint}/${resourceId}`);
+  }
+  if (!item) throw new Error("MSLEARN_NOT_FOUND");
+  const itemUrl = typeof item["url"] === "string" ? item["url"] : url.toString();
+  const meta = emptyUnifiedMetadata(itemUrl);
+  const api = "confirmed_api";
+  meta.title = { value: item["title"] ?? null, provenance: api };
+  meta.description = { value: item["summary"] ?? null, provenance: api };
+  meta.institution = { value: "Microsoft", provenance: api };
+  meta.sourceProvider = "Microsoft Learn";
+  meta.durationMinutes = {
+    value: item["duration_in_minutes"] ?? null,
+    provenance: api
+  };
+  meta.language = { value: item["locale"] ?? null, provenance: api };
+  const unitIds = item["units"] ?? [];
+  if (unitIds.length > 0 && !isUnit) {
+    const lessons = [];
+    for (const unitId of unitIds.slice(0, 20)) {
+      try {
+        const unit = await learnApiGet(`/units/${unitId}`);
+        const t = unit["title"] ?? null;
+        if (t) lessons.push(t);
+      } catch {
+      }
+    }
+    meta.lessons = { value: lessons, provenance: lessons.length ? api : "unverified" };
+  }
+  if (isPath) {
+    const moduleIds = item["modules"] ?? [];
+    const moduleTitles = [];
+    for (const moduleId of moduleIds.slice(0, 20)) {
+      try {
+        const m = await learnApiGet(`/modules/${moduleId}`);
+        const t = m["title"] ?? null;
+        if (t) moduleTitles.push(t);
+      } catch {
+      }
+    }
+    meta.modules = {
+      value: moduleTitles,
+      provenance: moduleTitles.length ? api : "unverified"
+    };
+  }
+  meta.retrievalMethod = "official_api";
+  meta.retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
+  meta.aiProcessingPermitted = false;
+  meta.dataUsePermission = "confirmed_api";
+  meta.permissions = {
+    officialApiAuthorisation: "granted",
+    metadataStorage: "granted",
+    aiProcessing: "unverified",
+    // needs explicit authorisation review
+    distribution: "restricted"
+    // ToU 3(b)(14)
+  };
+  return meta;
+}
+var learnSlugCache = /* @__PURE__ */ new Map();
+var LEARN_SLUG_TTL = 10 * 60 * 1e3;
+async function resolveLearnUid(endpoint, slug) {
+  const cached = learnSlugCache.get(slug);
+  if (cached && Date.now() - cached.at < LEARN_SLUG_TTL) return cached.uid;
+  const token = await getLearnAccessToken();
+  const response = await fetch(
+    `${LEARN_API_BASE}/${endpoint}?api-version=${LEARN_API_VERSION}&locale=en-us&maxpagesize=100`,
+    { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } }
+  );
+  if (!response.ok) return null;
+  const page = await response.json();
+  const items = page.value ?? [];
+  const match = items.find(
+    (i) => (i.url ?? "").endsWith(`/${slug}`) || (i.uid ?? "").endsWith(`.${slug}`)
+  );
+  if (match?.uid) {
+    learnSlugCache.set(slug, { uid: match.uid, at: Date.now() });
+    return match.uid;
+  }
+  return null;
+}
+var MICROSOFT_LEARN_ADAPTER = {
+  id: "microsoft_learn",
+  label: "Microsoft Learn",
+  domains: ["learn.microsoft.com"],
+  parseCourseId: (url) => url.pathname.match(/\/(?:modules|units|courses|paths|learning-paths)\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "official_api_available",
+    publicPageReader: "public_page_reader_allowed"
+  },
+  apiDocsUrl: "https://learn.microsoft.com/en-us/training/support/integrations-learn-platform-api-catalog",
+  apiRequirements: "Microsoft Entra ID app registration with app-only access; scope https://learn.microsoft.com/.default. Netlify env vars: MSLEARN_TENANT_ID, MSLEARN_CLIENT_ID, MSLEARN_CLIENT_SECRET.",
+  availableFields: [
+    "title",
+    "summary/description",
+    "duration_in_minutes",
+    "locale",
+    "levels",
+    "roles",
+    "units (verified unit titles)",
+    "url"
+  ],
+  dataUseRestrictions: "Catalogue metadata retrieved via the official Learn Platform API. The API provides metadata and links, not full lesson content. Content remains \xA9 Microsoft; only metadata is stored.",
+  fetchViaApi: fetchMicrosoftLearn
+};
+var COURSERA_API_BASE = "https://api.coursera.org/api";
+async function fetchCoursera(_url, courseId) {
+  const fields = "courseId,name,description,photoUrl,partnerIds,instructorIds,primaryLanguages,plannedCourseHours,durationString";
+  const response = await fetch(
+    `${COURSERA_API_BASE}/courses.v1?q=slug&slug=${encodeURIComponent(courseId)}&fields=${fields}`,
+    { headers: { Accept: "application/json" } }
+  );
+  if (!response.ok) {
+    throw new Error(`COURSERA_API_HTTP_${response.status}`);
+  }
+  const data = await response.json();
+  const course = data.elements?.[0];
+  if (!course) throw new Error("COURSERA_NOT_FOUND");
+  const meta = emptyUnifiedMetadata(`https://www.coursera.org/learn/${courseId}`);
+  const api = "unverified";
+  meta.title = { value: course.name ?? null, provenance: api };
+  meta.description = { value: course.description ?? null, provenance: api };
+  meta.language = {
+    value: course.primaryLanguages?.[0] ?? null,
+    provenance: api
+  };
+  const hours = course.plannedCourseHours ? Number(course.plannedCourseHours) : null;
+  meta.durationMinutes = {
+    value: hours !== null && !Number.isNaN(hours) ? hours * 60 : null,
+    provenance: api
+  };
+  meta.sourceProvider = "Coursera";
+  meta.retrievalMethod = "public_catalog_endpoint";
+  meta.retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
+  meta.aiProcessingPermitted = false;
+  meta.dataUsePermission = "unverified";
+  meta.permissions = {
+    officialApiAuthorisation: "unverified",
+    metadataStorage: "unverified",
+    aiProcessing: "restricted",
+    // ToS: no TDM without written consent
+    distribution: "unverified"
+  };
+  if (course.partnerIds?.[0]) {
+    try {
+      const p = await fetch(
+        `${COURSERA_API_BASE}/partners.v1?id=${course.partnerIds[0]}&fields=name`,
+        { headers: { Accept: "application/json" } }
+      );
+      const pd = await p.json();
+      meta.institution = { value: pd.elements?.[0]?.name ?? null, provenance: api };
+    } catch {
+    }
+  }
+  const instructorNames = [];
+  for (const instructorId of (course.instructorIds ?? []).slice(0, 5)) {
+    try {
+      const r = await fetch(
+        `${COURSERA_API_BASE}/instructors.v1?id=${instructorId}&fields=name`,
+        { headers: { Accept: "application/json" } }
+      );
+      const d = await r.json();
+      const n = d.elements?.[0]?.name;
+      if (n) instructorNames.push(n);
+    } catch {
+    }
+  }
+  meta.instructors = {
+    value: instructorNames,
+    provenance: instructorNames.length ? api : "unverified"
+  };
+  return meta;
+}
+var COURSERA_ADAPTER = {
+  id: "coursera",
+  label: "Coursera",
+  domains: ["coursera.org"],
+  parseCourseId: (url) => url.pathname.match(/^\/learn\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    // Catalog endpoints respond publicly, but they are NOT documented as an
+    // authorised Developer Program API; data use needs the agreement.
+    officialApi: "approval_required",
+    publicPageReader: "manual_import_only"
+  },
+  apiDocsUrl: "https://dev.coursera.com/",
+  apiRequirements: "The Catalog API (api.coursera.org) responds publicly. Formal data-use authorisation \u2014 including AI processing and redistribution \u2014 requires enrolment in the Coursera Developer Program (building.coursera.org/developer-program/agreement) and acceptance of its terms. Coursera Business/Campus/Government APIs are organisation-scoped and do NOT grant marketplace catalogue rights.",
+  availableFields: [
+    "courseId",
+    "name (title)",
+    "description",
+    "slug",
+    "partnerIds",
+    "instructorIds",
+    "primaryLanguages",
+    "plannedCourseHours",
+    "durationString",
+    "courseType"
+  ],
+  dataUseRestrictions: "Coursera Terms of Use (effective 1 January 2026) prohibit scraping and text/data mining without prior written consent. Catalog API metadata retrieval is available; downstream AI structuring is gated until the Developer Program Agreement is accepted by the product owner.",
+  fetchViaApi: fetchCoursera
+};
+var UDEMY_ADAPTER = {
+  id: "udemy",
+  label: "Udemy",
+  domains: ["udemy.com"],
+  parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    // Affiliate API v2 is DISCONTINUED (marked since 1 January 2025 on
+    // udemy.com/developers/affiliate/ — page now 403s). No verified
+    // operational marketplace API route exists for third parties today.
+    officialApi: "approval_required",
+    publicPageReader: "manual_import_only"
+  },
+  apiDocsUrl: "https://www.udemy.com/developers/affiliate/",
+  apiRequirements: "The legacy Affiliate API v2 is discontinued (since 1 January 2025). Udemy Business APIs cover only an organisation's own account content and do NOT grant consumer-marketplace catalogue access. An operational, authorised marketplace route must be verified through Udemy's partner programme before any automatic import.",
+  availableFields: null,
+  dataUseRestrictions: "Udemy Terms of Use (updated 31 July 2026) prohibit scraping and automated access outside permitted API functionality. Until an operational authorised route is verified, consumer marketplace import stays user-assisted."
+};
+var EDX_ADAPTER = {
+  id: "edx",
+  label: "edX",
+  domains: ["edx.org"],
+  parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "approval_required",
+    publicPageReader: "public_page_reader_allowed"
+  },
+  apiDocsUrl: "https://docs.edx.org/",
+  apiRequirements: "edX catalogue/discovery APIs require partner credentials (HTTP 403 observed without them). Public page reading remains permitted.",
+  availableFields: ["title", "description", "partner/institution", "levels", "subjects"],
+  dataUseRestrictions: "Catalogue API usage requires edX partner credentials; metadata use is governed by the partner agreement. Public page metadata is treated as permitted-public-metadata."
+};
+var OPENEDX_ADAPTER = {
+  id: "openedx",
+  label: "Open edX installation",
+  domains: ["openedx.org"],
+  parseCourseId: (url) => url.pathname.match(/\/courses\/([^/]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "credentials_required",
+    publicPageReader: "page_reader_requires_review"
+  },
+  apiDocsUrl: "https://edx.readthedocs.io/projects/edx-platform-api/",
+  apiRequirements: "Open edX is self-hostable: each installation (on its own domain \u2014 this adapter only matches openedx.org itself) defines its own authentication and terms. Supporting an additional installation requires explicitly configuring that domain and reviewing its access terms. Enrolment-gated content is never accessed.",
+  availableFields: ["course structure", "blocks", "discussion topics"],
+  dataUseRestrictions: "Per installation; requires per-domain review."
+};
+var GENERIC_ADAPTER = {
+  id: "unknown",
+  label: "Unrecognised site",
+  domains: [],
+  parseCourseId: () => null,
+  capabilities: {
+    officialApi: "unsupported",
+    // Unknown is NOT "verified permitted": page reading proceeds but the
+    // result is labelled unverified and never presented as an authorised
+    // integration.
+    publicPageReader: "page_reader_requires_review"
+  },
+  apiDocsUrl: null,
+  apiRequirements: null,
+  availableFields: null,
+  dataUseRestrictions: "This provider has not been reviewed. Public accessibility is not authorisation: retrieved metadata is marked unverified and AI structuring of it requires the user to confirm they are authorised to process the content. The link can always be saved and the course entered manually."
+};
+var PROVIDER_ADAPTERS = [
+  MICROSOFT_LEARN_ADAPTER,
+  COURSERA_ADAPTER,
+  UDEMY_ADAPTER,
+  EDX_ADAPTER,
+  OPENEDX_ADAPTER
+];
+
+// netlify/functions-src/read-course-page.mts
+var MAX_RESPONSE_BYTES = 2e6;
+var TOTAL_TIMEOUT_MS = 12e3;
+var MAX_REDIRECTS = 3;
+var FETCH_USER_AGENT = "LearnFlowAI/1.0 (course page reader; +https://learnflow.example)";
+var READER_CACHE_TTL_MS = 10 * 60 * 1e3;
+var RATE_LIMIT_PER_USER = 10;
+var RATE_LIMIT_WINDOW_MS = 60 * 60 * 1e3;
+var PROHIBITED_PROVIDERS = ["udemy.com"];
+function providerPolicyFor(hostname) {
+  const host = hostname.toLowerCase();
+  return PROHIBITED_PROVIDERS.some((d) => host === d || host.endsWith(`.${d}`)) ? "prohibited" : "allowed";
+}
+var PRIVATE_HOSTNAMES = [
+  "localhost",
+  "127.0.0.1",
+  "0.0.0.0",
+  "metadata.google.internal",
+  "instance-data"
+];
+function isPrivateAddress(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (PRIVATE_HOSTNAMES.includes(host)) return true;
+  const mapped = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i) ?? host.match(/^::(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i) ?? host.match(/^::ffff:([0-9a-f]{1,4})(?::([0-9a-f]{1,4}))?$/i);
+  let effective = mapped ? mapped[1] : host;
+  if (mapped && mapped[2] !== void 0 && !effective.includes(".")) {
+    const hi = parseInt(mapped[1], 16);
+    const lo = parseInt(mapped[2], 16);
+    effective = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
+  const ipv4 = effective.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const parts = ipv4.slice(1).map(Number);
+    if (parts.some((p) => p > 255)) return true;
+    const [a, b] = parts;
+    return a === 0 || // "this network"
+    a === 10 || // private
+    a === 127 || // loopback
+    a === 100 && b >= 64 && b <= 127 || // CGNAT
+    a === 169 && b === 254 || // link-local
+    a === 172 && b >= 16 && b <= 31 || // private
+    a === 192 && b === 168 || // private
+    a === 192 && b === 0 && parts[2] === 2 || // benchmarking
+    a === 198 && (b === 18 || b === 19) || // benchmarking
+    a === 198 && b === 51 && parts[2] === 100 || // documentation
+    a === 203 && b === 0 && parts[2] === 113 || // documentation
+    a >= 224;
+  }
+  if (host.includes(":")) {
+    return host === "::" || host === "::1" || /^f[cd]/i.test(host) || /^fe[89ab]/i.test(host) || /^ff/i.test(host) || /^2001:db8:/i.test(host);
+  }
+  return false;
+}
+function validateDestination(raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return { ok: false, message: "Please provide a valid URL." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, message: "Only https URLs are supported." };
+  }
+  if (parsed.port && parsed.port !== "443") {
+    return { ok: false, message: "Only port 443 is permitted." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, message: "URLs with embedded credentials are rejected." };
+  }
+  if (isPrivateAddress(parsed.hostname)) {
+    return { ok: false, message: "That address points at a private network and is blocked." };
+  }
+  return { ok: true, url: parsed };
+}
+async function resolveValidatedAddress(hostname) {
+  const dns = await import("node:dns/promises");
+  try {
+    const addresses = await dns.lookup(hostname, { all: true, verbatim: true });
+    const usable = addresses.find((a) => !isPrivateAddress(a.address));
+    return usable?.address ?? null;
+  } catch {
+    return null;
+  }
+}
+function safeGet(target, pinnedIp, options) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const https = __require("node:https");
+    const timer = setTimeout(() => {
+      req.destroy(new Error("timeout"));
+    }, options.timeoutMs);
+    let received = 0;
+    const chunks = [];
+    const req = https.request(
+      {
+        ...{
+          method: "GET",
+          host: target.hostname,
+          // Connect to the validated IP while keeping SNI/Host correct:
+          servername: target.hostname,
+          ...target.port ? { port: Number(target.port) } : {},
+          path: `${target.pathname}${target.search}`,
+          headers: { Host: target.host, "User-Agent": FETCH_USER_AGENT, Accept: "text/html, application/xhtml+xml, text/plain" }
+        },
+        lookup: (_hostname, _options, callback) => {
+          callback(null, pinnedIp, pinnedIp.includes(":") ? 6 : 4);
+        }
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if ([301, 302, 303, 307, 308].includes(status)) {
+          const location = res.headers.location;
+          res.resume();
+          clearTimeout(timer);
+          resolvePromise({ status, location });
+          return;
+        }
+        res.on("data", (chunk) => {
+          received += chunk.length;
+          if (received > options.maxBytes) {
+            req.destroy();
+            clearTimeout(timer);
+            rejectPromise(Object.assign(new Error("response_too_large"), { code: "LF_TOO_LARGE" }));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          clearTimeout(timer);
+          resolvePromise({
+            status,
+            html: Buffer.concat(chunks).toString("utf8"),
+            contentType: String(res.headers["content-type"] ?? ""),
+            finalUrl: target.toString()
+          });
+        });
+        res.on("error", (err) => {
+          clearTimeout(timer);
+          rejectPromise(err);
+        });
+      }
+    );
+    req.on("error", (err) => {
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+    req.end();
+  });
+}
+async function safeGetWithRedirects(startUrl) {
+  let current = startUrl;
+  let redirects = 0;
+  const started = Date.now();
+  for (; ; ) {
+    if (Date.now() - started > TOTAL_TIMEOUT_MS) {
+      return { ok: false, outcome: "timeout", message: "The site took too long to respond." };
+    }
+    const validated = validateDestination(current.toString());
+    if (!validated.ok) {
+      return {
+        ok: false,
+        outcome: redirects > 0 ? "redirect_rejected" : "network_error",
+        message: validated.message
+      };
+    }
+    const pinnedIp = await resolveValidatedAddress(validated.url.hostname);
+    if (!pinnedIp) {
+      return {
+        ok: false,
+        outcome: "network_error",
+        message: "The site address could not be resolved to a public server."
+      };
+    }
+    let result;
+    try {
+      result = await safeGet(validated.url, pinnedIp, {
+        maxBytes: MAX_RESPONSE_BYTES,
+        timeoutMs: 8e3
+      });
+    } catch (error) {
+      const err = error;
+      if (err.code === "LF_TOO_LARGE") {
+        return { ok: false, outcome: "response_too_large", message: "That page is too large to read here." };
+      }
+      if (err.message === "timeout") {
+        return { ok: false, outcome: "timeout", message: "The site took too long to respond." };
+      }
+      return {
+        ok: false,
+        outcome: "network_error",
+        message: "LearnFlow could not reach the course website. Your course link remains saved."
+      };
+    }
+    if ([301, 302, 303, 307, 308].includes(result.status)) {
+      if (!result.location) {
+        return { ok: false, outcome: "network_error", message: "The site returned an invalid redirect." };
+      }
+      redirects += 1;
+      if (redirects > MAX_REDIRECTS) {
+        return { ok: false, outcome: "redirect_rejected", message: "Too many redirects (more than 3)." };
+      }
+      current = new URL(result.location, current);
+      continue;
+    }
+    if (result.status === 401 || result.status === 403) {
+      return {
+        ok: false,
+        outcome: result.status === 401 ? "authentication_required" : "http_forbidden",
+        httpStatus: result.status,
+        message: result.status === 401 ? "This page requires sign-in on the provider site." : "The site refused this request (HTTP 403)."
+      };
+    }
+    if (result.status === 429) {
+      return { ok: false, outcome: "rate_limited", httpStatus: 429, message: "The site is rate-limiting requests. Try again later." };
+    }
+    if (result.status === 404) {
+      return { ok: false, outcome: "not_found", httpStatus: 404, message: "That page does not exist (HTTP 404)." };
+    }
+    if (result.status >= 500) {
+      return { ok: false, outcome: "network_error", httpStatus: result.status, message: "The site returned a server error." };
+    }
+    if (result.status < 200 || result.status >= 300) {
+      return { ok: false, outcome: "network_error", httpStatus: result.status, message: `The site returned HTTP ${result.status}.` };
+    }
+    const contentType = result.contentType ?? "";
+    if (!contentType.includes("text/html") && !contentType.includes("application/xhtml") && !contentType.includes("text/plain") && !contentType.includes("application/json")) {
+      return { ok: false, outcome: "invalid_content_type", httpStatus: result.status, message: "That address did not return a web page." };
+    }
+    return { ok: true, html: result.html ?? "", contentType, finalUrl: current.toString() };
+  }
+}
+var adminReady = false;
+function ensureAdmin() {
+  if (adminReady) return true;
+  const projectId = process.env.FIREBASE_SERVICE_ACCOUNT_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_SERVICE_ACCOUNT_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  if (!projectId || !clientEmail || !privateKey) return false;
+  if (getApps().length === 0) {
+    initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) });
+  }
+  adminReady = true;
+  return true;
+}
+async function verifyCaller(request) {
+  const authHeader = request.headers.get("authorization") ?? "";
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+  if (!idToken) {
+    return { error: unauthorized("Missing authentication token.") };
+  }
+  if (!ensureAdmin()) {
+    return {
+      error: serverError(
+        "Server authentication is not configured. The site owner must set the Firebase service-account environment variables."
+      )
+    };
+  }
+  try {
+    const decoded = await getAuth().verifyIdToken(idToken);
+    const appCheckToken = request.headers.get("x-firebase-appcheck") ?? "";
+    if (!appCheckToken) {
+      return {
+        error: { ok: false, outcome: "appcheck_failed", message: "App Check attestation missing." }
+      };
+    }
+    try {
+      await getAppCheck().verifyToken(appCheckToken);
+    } catch {
+      return {
+        error: { ok: false, outcome: "appcheck_failed", message: "App Check verification failed for this request." }
+      };
+    }
+    return { uid: decoded.uid };
+  } catch {
+    return { error: unauthorized("Invalid or expired authentication token.") };
+  }
+}
+function unauthorized(message) {
+  return { ok: false, outcome: "unauthorized", message };
+}
+function serverError(message) {
+  return { ok: false, outcome: "network_error", message };
+}
+var robotsCache = /* @__PURE__ */ new Map();
+async function isRobotsDisallowed(url) {
+  const origin = url.origin;
+  const cached = robotsCache.get(origin);
+  const now = Date.now();
+  if (cached && now - cached.fetchedAt < 10 * 60 * 1e3) return cached.disallowAll;
+  let disallowAll = false;
+  try {
+    const validated = validateDestination(`${origin}/robots.txt`);
+    if (!validated.ok) return false;
+    const pinnedIp = await resolveValidatedAddress(validated.url.hostname);
+    if (!pinnedIp) return false;
+    const result = await safeGet(validated.url, pinnedIp, { maxBytes: 5e4, timeoutMs: 5e3 });
+    if ("html" in result && result.status === 200 && result.html) {
+      disallowAll = result.html.split(/(?=User-agent:)/i).some(
+        (group) => /User-agent:\s*\*/i.test(group.split("\n")[0]) && /Disallow:\s*\/\s*$/im.test(group)
+      );
+    }
+  } catch {
+    disallowAll = false;
+  }
+  robotsCache.set(origin, { disallowAll, fetchedAt: now });
+  return disallowAll;
+}
+var responseCache = /* @__PURE__ */ new Map();
+var rateWindow = /* @__PURE__ */ new Map();
+function cacheKey(url) {
+  try {
+    const u = new URL(url);
+    u.search = "";
+    u.hash = "";
+    return `${u.origin}${u.pathname.replace(/\/$/, "")}`;
+  } catch {
+    return url;
+  }
+}
+function getCached(key) {
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    responseCache.delete(key);
+    return null;
+  }
+  return entry.response;
+}
+function setCached(key, response) {
+  responseCache.set(key, { response, expiresAt: Date.now() + READER_CACHE_TTL_MS });
+  if (responseCache.size > 200) {
+    const oldest = [...responseCache.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0];
+    if (oldest) responseCache.delete(oldest[0]);
+  }
+}
+function checkRateLimit(uid) {
+  const now = Date.now();
+  const entry = rateWindow.get(uid);
+  if (!entry || now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
+    rateWindow.set(uid, { count: 1, windowStart: now });
+    return true;
+  }
+  if (entry.count >= RATE_LIMIT_PER_USER) return false;
+  entry.count += 1;
+  return true;
+}
+function unifiedToResponse(meta) {
+  const syllabusFound = meta.modules.value.length + meta.lessons.value.length + meta.learningObjectives.value.length > 0;
+  const message = syllabusFound ? "Course page retrieved. Course information is ready for review." : "Course information was retrieved, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.";
+  return {
+    ok: true,
+    outcome: syllabusFound ? "success" : "no_syllabus",
+    message,
+    url: meta.sourceUrl,
+    content: {
+      title: meta.title,
+      description: meta.description,
+      instructors: meta.instructors,
+      institution: meta.institution,
+      language: meta.language,
+      durationMinutes: meta.durationMinutes,
+      learningObjectives: meta.learningObjectives,
+      modules: meta.modules,
+      lessons: meta.lessons,
+      provider: meta.sourceProvider,
+      hasStructuredData: meta.retrievalMethod === "official_api",
+      syllabusFound,
+      url: meta.sourceUrl,
+      retrievalMethod: meta.retrievalMethod,
+      retrievalMechanism: meta.retrievalMechanism,
+      retrievedAt: meta.retrievedAt,
+      aiProcessingPermitted: meta.aiProcessingPermitted,
+      dataUsePermission: meta.dataUsePermission,
+      permissions: meta.permissions
+    }
+  };
+}
+var json = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { "content-type": "application/json" }
+});
+async function credentialPreflight() {
+  const projectId = process.env.FIREBASE_SERVICE_ACCOUNT_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_SERVICE_ACCOUNT_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  const checks = {
+    projectIdPresent: Boolean(projectId),
+    clientEmailPresent: Boolean(clientEmail),
+    privateKeyPresent: Boolean(privateKey),
+    privateKeyFormatValid: Boolean(
+      privateKey?.includes("BEGIN PRIVATE KEY") && privateKey?.includes("END PRIVATE KEY")
+    ),
+    // firebase-admin v12 works with the Firebase Admin SDK's minimum IAM
+    // roles: Firebase Admin (or Service Account User + Token Requestor on
+    // the service account). No credential values are returned.
+    adminInitialised: false
+  };
+  try {
+    if (checks.projectIdPresent && checks.clientEmailPresent && checks.privateKeyFormatValid) {
+      if (getApps().length === 0) {
+        initializeApp({
+          credential: cert({
+            projectId,
+            clientEmail,
+            privateKey
+          })
+        });
+      }
+      checks.adminInitialised = true;
+    }
+  } catch {
+    checks.adminInitialised = false;
+  }
+  return new Response(JSON.stringify({ ok: checks.adminInitialised, checks }), {
+    status: checks.adminInitialised ? 200 : 503,
+    headers: { "content-type": "application/json" }
+  });
+}
+async function handler(request) {
+  if (request.method !== "POST") {
+    return json({ ok: false, outcome: "invalid_request", message: "POST required." }, 405);
+  }
+  let submittedUrl = "";
+  try {
+    const body = await request.json();
+    submittedUrl = typeof body.url === "string" ? body.url : "";
+  } catch {
+    return json({ ok: false, outcome: "invalid_request", message: "Invalid request body." }, 400);
+  }
+  if (!submittedUrl) {
+    return json({ ok: false, outcome: "invalid_request", message: "A course URL is required." }, 400);
+  }
+  const validated = validateDestination(submittedUrl);
+  if (!validated.ok) {
+    return json({ ok: false, outcome: "invalid_request", message: validated.message }, 400);
+  }
+  const url = validated.url;
+  const policy = providerPolicyFor(url.hostname);
+  if (policy === "prohibited") {
+    return json({
+      ok: false,
+      outcome: "policy_restricted",
+      message: `${url.hostname.replace(/^www\./, "")} prohibits automated page retrieval in its terms of use, so LearnFlow does not fetch this page. Open the course page and paste your own notes or an authorised outline instead.`
+    });
+  }
+  const caller = await verifyCaller(request);
+  if ("error" in caller) return json(caller.error, caller.error.outcome === "appcheck_failed" ? 403 : 401);
+  const { uid } = caller;
+  if (!checkRateLimit(uid)) {
+    return json({
+      ok: false,
+      outcome: "rate_limited",
+      message: "Too many page reads in the last hour. Please try again later."
+    });
+  }
+  const adapter = adapterFor(url.hostname);
+  if (adapter.fetchViaApi) {
+    const courseId = adapter.parseCourseId(url) ?? "";
+    try {
+      const apiMeta = await adapter.fetchViaApi(url, courseId);
+      return json(unifiedToResponse(apiMeta));
+    } catch (apiError) {
+      const reason = apiError instanceof Error ? apiError.message : String(apiError);
+      if (reason === "MSLEARN_CREDENTIALS_MISSING" || reason === "MSLEARN_AUTH_FAILED") {
+        return json({
+          ok: false,
+          outcome: "invalid_request",
+          message: "The Microsoft Learn integration is not configured on this deployment (missing or invalid Microsoft Entra credentials). Your link is saved \u2014 you can continue with manual entry."
+        });
+      }
+      if (reason === "COURSERA_NOT_FOUND") {
+        return json({
+          ok: false,
+          outcome: "not_found",
+          message: "No Coursera course matched that link. Check the URL, or enter the course manually."
+        });
+      }
+      const allowsPageFallback = adapter.capabilities.publicPageReader === "public_page_reader_allowed";
+      if (!allowsPageFallback) {
+        return json({
+          ok: false,
+          outcome: "policy_restricted",
+          message: "The authorised API route for this provider failed. Your link is saved \u2014 continue with course information you are authorised to provide."
+        });
+      }
+      console.error("[read-course-page] API adapter failed:", reason);
+    }
+  }
+  const key = cacheKey(url.toString());
+  const cached = getCached(key);
+  if (cached) {
+    return json(cached);
+  }
+  if (await isRobotsDisallowed(url)) {
+    return json({
+      ok: false,
+      outcome: "robots_disallowed",
+      message: "This site requests that automated readers stay out (robots.txt). Paste the course information instead."
+    });
+  }
+  const fetchResult = await safeGetWithRedirects(url);
+  if (!fetchResult.ok) {
+    return json({ ok: false, outcome: fetchResult.outcome, message: fetchResult.message, httpStatus: fetchResult.httpStatus });
+  }
+  const extracted = extractPageContent(fetchResult.html);
+  if (!extracted.title && !extracted.description) {
+    const response2 = {
+      ok: false,
+      outcome: "no_course_metadata",
+      message: "The page was retrieved but no course information could be extracted. Paste the course information instead."
+    };
+    return json(response2);
+  }
+  const syllabusFound = extracted.headings.filter((h) => COURSE_SYLLABUS_MARKERS.test(h)).length >= 2;
+  const response = {
+    ok: true,
+    outcome: syllabusFound ? "success" : "no_syllabus",
+    message: syllabusFound ? "Course page retrieved. Course information is ready for review." : "Course information was retrieved, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.",
+    url: fetchResult.finalUrl,
+    content: {
+      title: { value: extracted.title, provenance: "permitted_public_metadata" },
+      description: { value: extracted.description, provenance: "permitted_public_metadata" },
+      instructors: { value: [], provenance: "unverified" },
+      institution: { value: extracted.provider, provenance: "permitted_public_metadata" },
+      language: { value: extracted.language, provenance: "permitted_public_metadata" },
+      durationMinutes: { value: null, provenance: "unverified" },
+      learningObjectives: { value: [], provenance: "unverified" },
+      modules: {
+        value: syllabusFound ? extracted.headings.filter((h) => COURSE_SYLLABUS_MARKERS.test(h)) : [],
+        provenance: "permitted_public_metadata"
+      },
+      lessons: {
+        value: syllabusFound ? extracted.headings.filter((h) => !COURSE_SYLLABUS_MARKERS.test(h)) : [],
+        provenance: "permitted_public_metadata"
+      },
+      provider: extracted.provider,
+      hasStructuredData: extracted.hasStructuredData,
+      syllabusFound,
+      url: fetchResult.finalUrl,
+      retrievalMethod: "public_page_reader",
+      retrievalMechanism: "public_page_reader",
+      retrievedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      // Public page extraction is not automatically authorised for AI
+      // structuring; the user must confirm their right to process it.
+      aiProcessingPermitted: false,
+      dataUsePermission: "unverified",
+      permissions: {
+        officialApiAuthorisation: "unverified",
+        metadataStorage: "unverified",
+        aiProcessing: "unverified",
+        distribution: "unverified"
+      }
+    }
+  };
+  setCached(key, response);
+  return json(response);
+}
+export {
+  RATE_LIMIT_PER_USER,
+  RATE_LIMIT_WINDOW_MS,
+  READER_CACHE_TTL_MS,
+  credentialPreflight,
+  handler as default,
+  isPrivateAddress,
+  providerPolicyFor,
+  validateDestination
+};

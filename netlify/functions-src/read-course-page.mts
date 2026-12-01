@@ -39,11 +39,11 @@ import {
   COURSE_SYLLABUS_MARKERS,
   extractPageContent,
   type ExtractedPageContent,
-} from '../../app/src/domain/coursePageExtraction';
+} from './coursePageExtraction';
 import {
   adapterFor,
   type UnifiedCourseMetadata,
-} from '../../app/src/domain/providerConnectors';
+} from './providerConnectors';
 
 // ---------------------------------------------------------------- constants
 

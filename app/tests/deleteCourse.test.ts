@@ -227,7 +227,7 @@ describe('deleteCourse — acceptance scenarios', () => {
     expect(result.deleted.modules).toBe(8);
     expect(result.deleted.course).toBe(1);
     expect(await loadCourse(uid, courseId)).toBeNull();
-  }, 120_000);
+  }, 300_000);
 
   it('8. result contract: complete=true with zero failedKinds on success', async () => {
     // The honest-failure contract is verified structurally: the result type

@@ -20,8 +20,8 @@ import {
   type AppCheck,
 } from 'firebase/app-check';
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, type Auth } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getAuth, connectAuthEmulator, type Auth } from 'firebase/auth';
+import { getFirestore, connectFirestoreEmulator, type Firestore } from 'firebase/firestore';
 
 import { MissingConfigError, isDev, readFirebaseConfig } from '../config/env';
 
@@ -102,6 +102,19 @@ export function getFirebaseServices(): FirebaseServices {
 
   const auth = getAuth(app);
   const db = getFirestore(app);
+
+  // Test isolation: connect to the Firebase emulators when the env vars are
+  // set (tests/ci only — production code paths never set these). The dynamic
+  // imports keep the emulator code out of the browser bundle.
+  const env = (globalThis as Record<string, unknown>).process as
+    | { env?: Record<string, string | undefined> }
+    | undefined;
+  if (env?.env?.FIREBASE_AUTH_EMULATOR_HOST && env.env.FIRESTORE_EMULATOR_HOST) {
+    // Connect synchronously — both functions are sync and must complete
+    // before any test/client call uses auth or firestore.
+    connectAuthEmulator(auth, `http://${env.env.FIREBASE_AUTH_EMULATOR_HOST}`);
+    connectFirestoreEmulator(db, 'localhost', 8080);
+  }
 
   services = {
     app,

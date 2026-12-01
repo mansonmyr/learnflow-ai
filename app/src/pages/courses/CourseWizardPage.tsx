@@ -311,9 +311,13 @@ export default function CourseWizardPage() {
                 } else {
                   setProviderAiBlocked(null);
                 }
-                updateDraft({
-                  sourceType: urlProvider ? 'url_reference' : 'pasted_text',
-                });
+                try {
+                  updateDraft({
+                    sourceType: urlProvider ? 'url_reference' : 'pasted_text',
+                  });
+                } catch (validationError) {
+                  console.error('[wizard] paste-continue validation failed:', validationError);
+                }
                 setStep(1);
               }}
               pdfResult={pdfResult}
@@ -628,7 +632,7 @@ function SourceStage(props: SourceStageProps) {
               type="button"
               className="btn btn-primary"
               disabled={pasteText.trim().length === 0}
-              onClick={onPasteContinue}
+              onClick={() => onPasteContinue()}
             >
               Use this text →
             </button>

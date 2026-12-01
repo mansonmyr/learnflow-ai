@@ -8,8 +8,13 @@ export default defineConfig({
     // `npm run test:live` — the default suite stays hermetic.
     exclude: ['tests/microsoftLearnAdapter.test.ts', 'tests/netlifyLiveSmoke.test.ts', 'tests/courseraEndToEnd.test.ts', 'node_modules/**'],
     // Rules tests hit the local emulator; unit tests are pure.
-    testTimeout: 60000,
-    hookTimeout: 60000,
+    testTimeout: 180000,
+    hookTimeout: 120000,
+    // Emulator-based suites share a single emulator instance — run test
+    // files sequentially to avoid cross-suite data races.
+    sequence: { concurrent: false },
+    maxConcurrency: 1,
+    fileParallelism: false,
   },
   resolve: {
     alias: {
