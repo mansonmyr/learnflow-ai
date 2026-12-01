@@ -38,29 +38,32 @@
   --glass-saturation: 160%;
 
   /* Outer glass tint: translucent pearl white */
-  --glass-tint: rgba(255, 255, 255, 0.42);
+  --glass-tint: rgba(255, 255, 255, 0.38);
   /* Inner surface tint: distinct second layer */
-  --glass-tint-inner: rgba(228, 234, 246, 0.62);
+  --glass-tint-inner: rgba(224, 231, 246, 0.68);
 
   /* Visible translucent borders */
-  --glass-border: rgba(255, 255, 255, 0.75);
-  --glass-border-outer: rgba(140, 155, 180, 0.45);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --glass-border-outer: rgba(128, 145, 175, 0.5);
   --glass-border-inner-hi: rgba(255, 255, 255, 0.95);
 
-  /* Soft diffused shadow (no heavy dark outlines) */
+  /* Soft diffused shadow with enough depth to separate layers */
   --glass-shadow:
-    0 2px 6px rgba(70, 84, 110, 0.05),
-    0 12px 40px rgba(70, 84, 110, 0.10);
+    0 2px 6px rgba(70, 84, 110, 0.07),
+    0 14px 44px rgba(70, 84, 110, 0.13);
   --glass-shadow-float:
-    0 4px 10px rgba(70, 84, 110, 0.07),
-    0 20px 60px rgba(70, 84, 110, 0.14);
+    0 6px 12px rgba(70, 84, 110, 0.09),
+    0 24px 68px rgba(70, 84, 110, 0.18);
 
-  /* Refraction-like top highlight */
+  /* Refraction-like top highlight with a subtle iridescent shimmer:
+     pearl-white leading edge over faint ice-blue then lavender sheen */
   --glass-highlight: linear-gradient(
     168deg,
-    rgba(255, 255, 255, 0.65) 0%,
-    rgba(255, 255, 255, 0.14) 28%,
-    rgba(255, 255, 255, 0) 55%
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(224, 236, 255, 0.18) 22%,
+    rgba(255, 255, 255, 0.1) 34%,
+    rgba(236, 228, 255, 0.1) 46%,
+    rgba(255, 255, 255, 0) 60%
   );
   /* Bottom reflection */
   --glass-underlight: linear-gradient(
@@ -83,10 +86,10 @@
 
 .app-ambient {
   background:
-    radial-gradient(46rem 30rem at 8% -4%, rgba(150, 186, 255, 0.30), transparent 60%),
-    radial-gradient(40rem 26rem at 98% 10%, rgba(198, 186, 255, 0.34), transparent 56%),
-    radial-gradient(42rem 30rem at 55% 112%, rgba(173, 216, 255, 0.22), transparent 58%),
-    linear-gradient(180deg, #f7f8f9 0%, #ebeef2 100%);
+    radial-gradient(46rem 30rem at 8% -4%, rgba(140, 178, 255, 0.38), transparent 60%),
+    radial-gradient(40rem 26rem at 98% 10%, rgba(190, 176, 255, 0.42), transparent 56%),
+    radial-gradient(42rem 30rem at 55% 112%, rgba(160, 205, 255, 0.30), transparent 58%),
+    linear-gradient(180deg, #f5f6f8 0%, #e6eaf0 100%);
 }
 
 /* ============================================================
@@ -127,65 +130,73 @@
     -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
     backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
     border: 1px solid var(--glass-border);
-    /* Clearly visible glass edge: outer silver ring + inner white inset */
+    /* Clearly visible glass edge: silver outer ring + double white inset */
     box-shadow:
       var(--glass-shadow-float),
-      inset 0 0 0 1.5px rgba(255, 255, 255, 0.85),
-      0 0 0 1.5px rgba(130, 148, 178, 0.45);
+      inset 0 0 0 1px rgba(255, 255, 255, 0.95),
+      inset 0 0 0 2.5px rgba(255, 255, 255, 0.45),
+      0 0 0 1.5px rgba(124, 142, 175, 0.5);
   }
 
-  /* Inner surface: distinct frosted layer with visible edge */
+  /* Inner surface: distinct frosted layer with its own visible edge */
   .glass-inner {
     background: var(--glass-tint-inner);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
-    backdrop-filter: blur(var(--glass-blur)) saturate(150%);
-    border: 1px solid rgba(255, 255, 255, 0.7);
+    -webkit-backdrop-filter: blur(calc(var(--glass-blur) - 6px)) saturate(150%);
+    backdrop-filter: blur(calc(var(--glass-blur) - 6px)) saturate(150%);
+    border: 1px solid rgba(255, 255, 255, 0.85);
     box-shadow:
-      inset 0 1px 2px rgba(255, 255, 255, 0.95),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.4),
-      0 2px 6px rgba(70, 84, 110, 0.08);
+      inset 0 1px 2px rgba(255, 255, 255, 1),
+      inset 0 -1px 2px rgba(190, 205, 235, 0.5),
+      0 2px 8px rgba(70, 84, 110, 0.1);
     border-radius: var(--glass-radius-sm);
   }
 
-  /* Floating navigation */
+  /* Floating navigation: stronger separation from the background */
   .glass-navigation {
-    background: rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 0.58);
     -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
     backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
-    border: 1px solid var(--glass-border);
+    border: 1px solid rgba(255, 255, 255, 0.9);
     box-shadow:
-      var(--glass-shadow-float),
-      inset 0 1px 1px rgba(255, 255, 255, 0.8);
+      0 6px 18px rgba(70, 84, 110, 0.1),
+      0 24px 70px rgba(70, 84, 110, 0.2),
+      inset 0 1px 2px rgba(255, 255, 255, 0.95),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.5),
+      0 0 0 1px rgba(124, 142, 175, 0.45);
   }
 
   /* Toolbar strip */
   .glass-toolbar {
-    background: rgba(255, 255, 255, 0.55);
+    background: rgba(255, 255, 255, 0.6);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-    border: 1px solid var(--glass-border);
+    border: 1px solid rgba(255, 255, 255, 0.85);
     box-shadow:
       var(--glass-shadow),
-      inset 0 1px 1px rgba(255, 255, 255, 0.85);
+      inset 0 1px 2px rgba(255, 255, 255, 0.95),
+      0 0 0 1px rgba(132, 150, 180, 0.4);
   }
 
   /* Step indicator */
   .glass-stepper {
-    background: rgba(255, 255, 255, 0.42);
+    background: rgba(255, 255, 255, 0.5);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
     backdrop-filter: blur(var(--glass-blur)) saturate(150%);
-    border: 1px solid rgba(255, 255, 255, 0.5);
-    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    box-shadow:
+      inset 0 1px 3px rgba(255, 255, 255, 0.95),
+      0 0 0 1px rgba(132, 150, 180, 0.35);
   }
 
   /* Buttons / interactive controls */
   .glass-controls {
-    background: rgba(255, 255, 255, 0.55);
+    background: rgba(255, 255, 255, 0.6);
     -webkit-backdrop-filter: blur(14px) saturate(150%);
     backdrop-filter: blur(14px) saturate(150%);
-    border: 1px solid rgba(255, 255, 255, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.78);
     box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 0.9),
+      inset 0 1px 2px rgba(255, 255, 255, 1),
+      0 0 0 1px rgba(132, 150, 180, 0.38),
       0 2px 6px rgba(70, 84, 110, 0.08);
     transition: background-color var(--transition-glass),
       box-shadow var(--transition-glass),
@@ -193,10 +204,11 @@
   }
 
   .glass-controls:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.72);
+    background: rgba(255, 255, 255, 0.78);
     box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 1),
-      0 4px 12px rgba(70, 84, 110, 0.12);
+      inset 0 1px 2px rgba(255, 255, 255, 1),
+      0 0 0 1px rgba(132, 150, 180, 0.48),
+      0 4px 12px rgba(70, 84, 110, 0.13);
   }
 
   .glass-controls:active:not(:disabled) {
@@ -248,7 +260,8 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--glass-underlight);
+  background: var(--glass-iridescence), var(--glass-underlight);
+  background-blend-mode: screen;
   pointer-events: none;
   z-index: -1;
 }
@@ -378,10 +391,10 @@ html[data-theme="light"] {
 
 html[data-theme="light"] .app-ambient {
   background:
-    radial-gradient(46rem 30rem at 8% -4%, rgba(150, 186, 255, 0.30), transparent 60%),
-    radial-gradient(40rem 26rem at 98% 10%, rgba(198, 186, 255, 0.34), transparent 56%),
-    radial-gradient(42rem 30rem at 55% 112%, rgba(173, 216, 255, 0.22), transparent 58%),
-    linear-gradient(180deg, #f7f8f9 0%, #ebeef2 100%);
+    radial-gradient(46rem 30rem at 8% -4%, rgba(140, 178, 255, 0.38), transparent 60%),
+    radial-gradient(40rem 26rem at 98% 10%, rgba(190, 176, 255, 0.42), transparent 56%),
+    radial-gradient(42rem 30rem at 55% 112%, rgba(160, 205, 255, 0.30), transparent 58%),
+    linear-gradient(180deg, #f5f6f8 0%, #e6eaf0 100%);
 }
 
 html[data-theme="dark"] {

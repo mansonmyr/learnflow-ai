@@ -18,7 +18,7 @@ import {
 } from '../domain/courseSchema';
 
 /** Keep the model identifier in this one configuration location. */
-export const AI_MODEL_ID = 'gemini-2.0-flash';
+export const AI_MODEL_ID = 'gemini-3.8-flash';
 
 /** Hard input/output caps so a runaway request cannot flood the provider. */
 export const AI_MAX_INPUT_CHARS = 24_000;
@@ -102,10 +102,13 @@ export type GeminiLikeModel = {
 
 function classifyError(error: unknown): ExtractionError {
   const message = error instanceof Error ? error.message : String(error);
-  if (/quota|429|resource.?exhausted|rate limit/i.test(message)) {
-    return new ExtractionError('ai_quota_exhausted', 'The AI service is temporarily over its limit. Try again later or continue manually.');
+  if (/quota|429|resource.?exhausted|rate limit|high demand/i.test(message)) {
+    return new ExtractionError('ai_quota_exhausted', 'The AI service is temporarily busy or over its limit. Try again shortly or continue manually.');
   }
-  if (/network|fetch|offline|timeout/i.test(message)) {
+  if (/no longer available|not found|404/i.test(message)) {
+    return new ExtractionError('ai_unavailable', 'The AI model is no longer available. Update the model configuration or continue manually.');
+  }
+  if (/network|fetch|offline|timeout|internal|500/i.test(message)) {
     return new ExtractionError('ai_network_error', 'Could not reach the AI service. Check your connection or continue manually.');
   }
   if (/app.?check|attest/i.test(message)) {

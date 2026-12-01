@@ -94,3 +94,25 @@ describe('extractPdfText', () => {
     }
   });
 });
+
+describe('sample course syllabus PDF (real course material)', () => {
+  it('extracts the PMM030 microcredential spec end to end', async () => {
+    const file = new File(
+      [new Uint8Array(readFileSync(resolve(FIXTURES, 'sample-syllabus-pmm030.pdf')))],
+      'sample-syllabus-pmm030.pdf',
+      { type: 'application/pdf' },
+    );
+    const result = await extractPdfText(file);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.totalPages).toBe(6);
+      const allText = result.pageTexts.map((p) => p.text).join('\n');
+      expect(allText).toContain('PMM030 Information technology project management');
+      expect(allText).toContain('150 hours');
+      expect(allText).toContain('waterfall');
+      // Module list present with page reference
+      const topicPage = result.pageTexts.find((p) => p.text.includes('Topics covered'));
+      expect(topicPage?.page).toBe(2);
+    }
+  });
+});

@@ -43,6 +43,6 @@ describe('extractCourseDraft — pre-flight guards (no AI involved)', () => {
   });
 
   it('keeps the model id in one configuration location', () => {
-    expect(AI_MODEL_ID).toBe('gemini-2.0-flash');
+    expect(AI_MODEL_ID).toBe('gemini-3.8-flash');
   });
 });

@@ -56,14 +56,44 @@ export function getFirebaseServices(): FirebaseServices {
       isTokenAutoRefreshEnabled: true,
     });
     appCheckEnabled = true;
-  } else if (isDev) {
+  } else if (isDev && config.appCheckDebugToken) {
+    // Development: perform the documented App Check debug-token exchange
+    // (firebaseappcheck.googleapis.com exchangeDebugToken) ourselves and
+    // surface the resulting short-lived token through a CustomProvider.
+    const debugToken = config.appCheckDebugToken;
     initializeAppCheck(app, {
       provider: new CustomProvider({
-        getToken: async () => ({ token: '', expireTimeMillis: 0 }),
+        getToken: async () => {
+          try {
+            const response = await fetch(
+              `https://firebaseappcheck.googleapis.com/v1/projects/${config.projectId}/apps/${config.appId}:exchangeDebugToken?key=${config.apiKey}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ debug_token: debugToken }),
+              },
+            );
+            if (!response.ok) {
+              return { token: '', expireTimeMillis: 0 };
+            }
+            const data = (await response.json()) as { token?: string; ttl?: string };
+            const ttlSeconds = data.ttl ? parseInt(data.ttl, 10) || 3600 : 3600;
+            return {
+              token: data.token ?? '',
+              expireTimeMillis: Date.now() + ttlSeconds * 1000,
+            };
+          } catch {
+            return { token: '', expireTimeMillis: 0 };
+          }
+        },
       }),
-      isTokenAutoRefreshEnabled: false,
+      isTokenAutoRefreshEnabled: true,
     });
     appCheckEnabled = true;
+  } else if (isDev) {
+    // Dev without a registered debug token: no App Check (services other
+    // than Firebase AI Logic work without it).
+    appCheckEnabled = false;
   }
 
   const auth = getAuth(app);
