@@ -1,0 +1,214 @@
+/* ============================================================
+   LearnFlow AI — Liquid Glass-inspired design system
+   ============================================================
+   A web/PWA interpretation of translucent, layered materials
+   (inspired by modern macOS/iPadOS aesthetics), with readability
+   and accessibility as hard constraints.
+
+   Material classes:
+     .glass-navigation  — floating translucent nav rail/header
+     .glass-toolbar     — contextual toolbar strips
+     .glass-popover     — dropdowns, menus, tooltips
+     .glass-modal       — modal dialog surfaces
+     .glass-surface     — subtle dashboard summary panels
+     .solid-surface     — readable content surfaces (near-opaque)
+
+   Design tokens are CSS variables so materials stay consistent
+   and can be tuned globally. Fallbacks: if backdrop-filter is
+   unsupported, materials fall back to near-opaque backgrounds.
+   ============================================================ */
+
+:root {
+  /* --- Material tuning --- */
+  --glass-blur: 24px;
+  --glass-blur-strong: 40px;
+  --glass-saturation: 160%;
+
+  --glass-tint-light: rgba(255, 255, 255, 0.62);
+  --glass-tint-light-strong: rgba(255, 255, 255, 0.72);
+  --glass-tint-dark: rgba(22, 28, 40, 0.62);
+  --glass-tint-dark-strong: rgba(22, 28, 40, 0.74);
+
+  --glass-border-light: rgba(255, 255, 255, 0.55);
+  --glass-border-dark: rgba(255, 255, 255, 0.12);
+
+  --glass-highlight: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.35) 0%,
+    rgba(255, 255, 255, 0.06) 30%,
+    rgba(255, 255, 255, 0) 70%
+  );
+
+  --glass-shadow: 0 8px 32px rgba(15, 23, 42, 0.12),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 28px;
+
+  --transition-fast: 150ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  --transition-medium: 280ms cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+/* --- Backdrop-filter capability detection --- */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root {
+    --has-backdrop: 1;
+  }
+}
+
+/* ============================================================
+   Base surfaces
+   ============================================================ */
+
+.solid-surface {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+}
+
+/* ============================================================
+   Glass materials (light + dark)
+   ============================================================ */
+
+.glass-surface,
+.glass-navigation,
+.glass-toolbar,
+.glass-popover,
+.glass-modal {
+  position: relative;
+  border-radius: var(--radius-md);
+  isolation: isolate;
+}
+
+/* Fallback tint when backdrop-filter is unavailable. */
+.glass-navigation,
+.glass-toolbar,
+.glass-popover,
+.glass-modal,
+.glass-surface {
+  background: var(--surface);
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .glass-surface {
+    background: var(--glass-tint-light);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+    border: 1px solid var(--glass-border-light);
+    box-shadow: var(--glass-shadow);
+  }
+
+  .glass-navigation {
+    background: var(--glass-tint-light-strong);
+    -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    border: 1px solid var(--glass-border-light);
+    box-shadow: var(--glass-shadow);
+  }
+
+  .glass-toolbar {
+    background: var(--glass-tint-light-strong);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+    border: 1px solid var(--glass-border-light);
+    box-shadow: var(--glass-shadow);
+  }
+
+  .glass-popover {
+    background: var(--glass-tint-light-strong);
+    -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    border: 1px solid var(--glass-border-light);
+    box-shadow: 0 16px 48px rgba(15, 23, 42, 0.18);
+  }
+
+  .glass-modal {
+    background: rgba(255, 255, 255, 0.82);
+    -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturation));
+    border: 1px solid var(--glass-border-light);
+    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
+  }
+}
+
+/* --- Light "top edge" reflective highlight on floating materials --- */
+.glass-navigation::before,
+.glass-toolbar::before,
+.glass-popover::before,
+.glass-modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-highlight);
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0.7;
+}
+
+/* ============================================================
+   Dark appearance
+   ============================================================ */
+
+@media (prefers-color-scheme: dark) {
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .glass-surface {
+      background: var(--glass-tint-dark);
+      border-color: var(--glass-border-dark);
+    }
+
+    .glass-navigation,
+    .glass-toolbar,
+    .glass-popover {
+      background: var(--glass-tint-dark-strong);
+      border-color: var(--glass-border-dark);
+    }
+
+    .glass-modal {
+      background: rgba(26, 34, 48, 0.86);
+      border-color: var(--glass-border-dark);
+    }
+  }
+
+  .glass-navigation::before,
+  .glass-toolbar::before,
+  .glass-popover::before,
+  .glass-modal::before {
+    opacity: 0.35;
+  }
+}
+
+/* ============================================================
+   Accessibility: reduced transparency / reduced motion
+   ============================================================ */
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-surface,
+  .glass-navigation,
+  .glass-toolbar,
+  .glass-popover,
+  .glass-modal {
+    background: var(--surface) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .glass-navigation::before,
+  .glass-toolbar::before,
+  .glass-popover::before,
+  .glass-modal::before {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

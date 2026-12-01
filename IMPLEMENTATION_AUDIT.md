@@ -1,9 +1,24 @@
 # Implementation Audit
 
-**Date:** 1 December 2026 (updated: Phase 1 final verification)
+**Date:** 1 December 2026 (updated: Phase 1 final verification; Phase 2)
 **Auditor:** ILMUcode (implementation agent)
 **Repository:** https://github.com/mansonmyr/learnflow-ai
 **Requirement documents:** `docs/SPECIFICATION.md` (v1.5), `docs/PRD.md` (v1.1), `docs/ILMUcode_Comprehensive_Optimized_Prompt.md`
+
+## 0b. Phase 2 verification summary (1 Dec 2026)
+
+| Check | Result |
+|---|---|
+| URL policy gate (Udemy/Coursera/unknown domains, zero network) | 13/13 unit tests; browser E2E confirmed restriction message + reference-save with tracking params stripped |
+| Course draft schema with provenance | 14/14 tests; unknown values stay null |
+| PDF.js selectable-text extraction | 7/7 tests with real fixture PDFs (text + image-only + corrupt) |
+| AI extraction service | 4/4 guard tests (consent, length cap, unavailable state). **No model request made — AI not claimed operational.** Model verification is a pending manual step with the product owner |
+| Course persistence (emulator) | 5/5 tests: create/reload, edit reuses ids (no duplicates), module removal deletes tasks, cross-user denial, save-time completeness |
+| Browser E2E vs production | Manual course create → confirm → detail view; reopen → edit → save (verified 1 course / 1 module / 2 tasks in production after edit, no duplicates); URL reference flow; pasted-text flow without AI |
+| Design system | Liquid Glass-inspired materials (`glass-navigation/toolbar/popover/modal/surface`, `solid-surface`) with backdrop-filter fallbacks, reduced-transparency/motion support; applied to shell + course screens |
+| Regression | Full suite 53/53 pass; `tsc` clean; production build succeeds |
+
+**Phase 2 status: COMPLETE (gate passed) except the AI live-model verification, which is pending by design until a real Gemini request is verified with the product owner.**
 
 ## 0. Phase 1 final verification summary (1 Dec 2026)
 

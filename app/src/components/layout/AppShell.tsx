@@ -3,11 +3,11 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', end: true },
-  { to: '/courses', label: 'My Courses', end: false },
-  { to: '/planner', label: 'Study Planner', end: false },
-  { to: '/focus', label: 'Focus Mode', end: false },
-  { to: '/settings', label: 'Settings', end: false },
+  { to: '/', label: 'Dashboard', icon: '◧', end: true },
+  { to: '/courses', label: 'My Courses', icon: '▤', end: false },
+  { to: '/planner', label: 'Study Planner', icon: '▦', end: false },
+  { to: '/focus', label: 'Focus Mode', icon: '◷', end: false },
+  { to: '/settings', label: 'Settings', icon: '⚙', end: false },
 ];
 
 export function AppShell() {
@@ -23,45 +23,47 @@ export function AppShell() {
 
   return (
     <div className="app-shell">
-      <header className="app-header">
-        <div className="app-header-inner">
-          <NavLink to="/" className="app-logo" aria-label="LearnFlow AI home">
-            <img src="/favicon.svg" alt="" width="32" height="32" />
-            <span>LearnFlow AI</span>
-          </NavLink>
-          <nav className="app-nav" aria-label="Main navigation">
-            {NAV_ITEMS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) =>
-                  `app-nav-link${isActive ? ' app-nav-link-active' : ''}`
-                }
-              >
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-          <div className="app-user">
-            <span className="app-user-name" title={displayName}>
-              {displayName}
-            </span>
-            <button type="button" className="btn btn-ghost" onClick={handleSignOut}>
-              Sign out
-            </button>
-          </div>
+      <div className="app-ambient" aria-hidden="true" />
+
+      {/* Desktop: floating glass sidebar. iPad: collapses into bottom glass bar. */}
+      <nav className="glass-navigation app-sidebar" aria-label="Main navigation">
+        <NavLink to="/" className="app-logo" aria-label="LearnFlow AI home">
+          <img src="/favicon.svg" alt="" width="34" height="34" />
+          <span className="app-logo-text">LearnFlow</span>
+        </NavLink>
+
+        <div className="app-sidebar-links">
+          {NAV_ITEMS.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                `app-nav-link${isActive ? ' app-nav-link-active' : ''}`
+              }
+            >
+              <span className="app-nav-icon" aria-hidden="true">{item.icon}</span>
+              <span className="app-nav-label">{item.label}</span>
+            </NavLink>
+          ))}
         </div>
-      </header>
+
+        <div className="app-sidebar-footer">
+          <div className="app-user" title={displayName}>
+            <span className="app-user-avatar" aria-hidden="true">
+              {displayName.charAt(0).toUpperCase()}
+            </span>
+            <span className="app-user-name">{displayName}</span>
+          </div>
+          <button type="button" className="btn btn-ghost app-signout" onClick={handleSignOut}>
+            Sign out
+          </button>
+        </div>
+      </nav>
+
       <main className="app-main" id="main-content">
         <Outlet />
       </main>
-      <footer className="app-footer">
-        <p>
-          LearnFlow AI · study planning workspace. Background timer accuracy and
-          notifications depend on your browser.
-        </p>
-      </footer>
     </div>
   );
 }

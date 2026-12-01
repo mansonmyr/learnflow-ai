@@ -4,11 +4,14 @@ import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/layout/AppShell';
 import { RequireAuth } from './RequireAuth';
 import DashboardPage from '../pages/DashboardPage';
-import CoursesPage from '../pages/CoursesPage';
 import PlannerPage from '../pages/PlannerPage';
 import FocusPage from '../pages/FocusPage';
 import SettingsPage from '../pages/SettingsPage';
 import SignInPage from '../pages/SignInPage';
+import CoursesPage from '../pages/courses/CoursesPage';
+import CourseIntakePage from '../pages/courses/CourseIntakePage';
+import CourseReviewPage from '../pages/courses/CourseReviewPage';
+import CourseDetailPage from '../pages/courses/CourseDetailPage';
 
 export function AppRoutes() {
   const { loading } = useAuth();
@@ -34,6 +37,10 @@ export function AppRoutes() {
       >
         <Route index element={<DashboardPage />} />
         <Route path="courses" element={<CoursesPage />} />
+        <Route path="courses/new" element={<CourseIntakePage />} />
+        <Route path="courses/new/review" element={<CourseReviewPage />} />
+        <Route path="courses/:courseId" element={<CourseDetailPage />} />
+        <Route path="courses/:courseId/edit" element={<CourseReviewPage />} />
         <Route path="planner" element={<PlannerPage />} />
         <Route path="focus" element={<FocusPage />} />
         <Route path="settings" element={<SettingsPage />} />
