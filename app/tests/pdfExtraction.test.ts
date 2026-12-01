@@ -3,12 +3,14 @@
  * PDF extraction tests using real generated fixture PDFs.
  * Uses the pdfjs-dist legacy build inside jsdom.
  */
+import { readFileSync as _rf } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
   PDF_MAX_BYTES,
+  PDF_MAX_PAGES,
   extractPdfText,
   validateFile,
 } from '../src/domain/pdfExtraction';
@@ -113,6 +115,49 @@ describe('sample course syllabus PDF (real course material)', () => {
       // Module list present with page reference
       const topicPage = result.pageTexts.find((p) => p.text.includes('Topics covered'));
       expect(topicPage?.page).toBe(2);
+    }
+  });
+});
+
+describe('page limit and cancellation', () => {
+  it('accepts PDFs up to 200 pages (limit raised per product decision)', async () => {
+    expect(PDF_MAX_PAGES).toBe(200);
+  });
+
+  it('extracts the real 194-page course material within limits', { timeout: 240_000 }, async () => {
+    // Uses the user-provided ENEB course PDF (194 pages, selectable text).
+    const path = '/Users/kaihong/Documents/Study/ENEB Higher Education in AI/ARTIFICIAL INTELLIGENCE eneb.pdf';
+    const buffer = readFileSync(path);
+    const file = new File([new Uint8Array(buffer)], 'ARTIFICIAL INTELLIGENCE eneb.pdf', {
+      type: 'application/pdf',
+    });
+    const started = Date.now();
+    let progressCalls = 0;
+    const result = await extractPdfText(file, () => { progressCalls++; });
+    const elapsed = Date.now() - started;
+    console.log(`194-page extraction: ${elapsed}ms, ${progressCalls} progress updates`);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.totalPages).toBe(194);
+      expect(result.pageTexts).toHaveLength(194);
+      // Most pages have selectable text (169 of 194 measured earlier).
+      const textful = result.pageTexts.filter((p) => p.text.length >= 20).length;
+      expect(textful).toBeGreaterThan(150);
+      const allText = result.pageTexts.map((p) => p.text).join('\n');
+      expect(allText).toContain('ARTIFICIAL');
+      expect(allText).toContain('Big Data');
+    }
+  }, 240_000);
+
+  it('supports cancellation between pages', async () => {
+    const cancelled = await extractPdfText(
+      makeFile('test-text.pdf'),
+      undefined,
+      () => true, // cancel before the first page
+    );
+    expect(cancelled.ok).toBe(false);
+    if (!cancelled.ok) {
+      expect(cancelled.message).toContain('cancelled');
     }
   });
 });

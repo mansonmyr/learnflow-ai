@@ -8,9 +8,13 @@
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 
 export const PDF_MAX_BYTES = 15 * 1024 * 1024; // 15 MB
-export const PDF_MAX_PAGES = 100;
+export const PDF_MAX_PAGES = 200;
 /** A page with fewer characters than this counts as textless. */
 export const MIN_CHARS_PER_TEXTFUL_PAGE = 20;
+
+/** Extraction can be cancelled between pages; extractPdfText rejects with
+ *  a PDF_CANCELLED symbol so callers can distinguish user cancellation. */
+export const PDF_CANCELLED = 'pdf_cancelled';
 
 export type PdfExtractionProgress = {
   stage: 'reading' | 'pages';
@@ -75,6 +79,7 @@ export function validateFile(
 export async function extractPdfText(
   file: File,
   onProgress?: (progress: PdfExtractionProgress) => void,
+  shouldCancel?: () => boolean,
 ): Promise<PdfExtractionResult> {
   const invalid = validateFile(file);
   if (invalid) return invalid;
@@ -110,6 +115,15 @@ export async function extractPdfText(
     let textfulPages = 0;
 
     for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
+      if (shouldCancel?.()) {
+        void (doc as unknown as { destroy?: () => void }).destroy?.();
+        throw new (class extends Error {
+          readonly pdfCancelled = true;
+          constructor() {
+            super('PDF extraction cancelled.');
+          }
+        })();
+      }
       onProgress?.({
         stage: 'pages',
         currentPage: pageNumber,
@@ -154,6 +168,14 @@ export async function extractPdfText(
       totalPages: doc.numPages,
     };
   } catch (error) {
+    if (error instanceof Error && (error as { pdfCancelled?: boolean }).pdfCancelled) {
+      return {
+        ok: false,
+        fileName: file.name,
+        reason: 'unreadable',
+        message: 'PDF extraction was cancelled.',
+      };
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (/password/i.test(message)) {
       return {

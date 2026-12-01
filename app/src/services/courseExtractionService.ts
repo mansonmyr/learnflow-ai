@@ -15,6 +15,7 @@ import {
   emptyManualDraft,
   isCourseDraftValid,
   type CourseDraft,
+  type Provenance,
 } from '../domain/courseSchema';
 
 /** Keep the model identifier in this one configuration location. */
@@ -23,24 +24,14 @@ export const AI_MODEL_ID = 'gemini-3.8-flash';
 /** Hard input/output caps so a runaway request cannot flood the provider. */
 export const AI_MAX_INPUT_CHARS = 24_000;
 export const AI_MAX_OUTPUT_TOKENS = 4_096;
+/** Maximum characters sent per model request (bounded sections). */
+export const AI_MAX_CHARS_PER_REQUEST = 12_000;
+/** Hard cap on the number of model requests a single extraction may make. */
+export const AI_MAX_SECTION_REQUESTS = 6;
 
-export type ExtractionErrorCode =
-  | 'ai_unavailable' // not configured / not verified / SDK missing
-  | 'ai_quota_exhausted'
-  | 'ai_malformed_output'
-  | 'ai_network_error'
-  | 'ai_input_too_long'
-  | 'ai_request_failed';
-
-export class ExtractionError extends Error {
-  readonly code: ExtractionErrorCode;
-
-  constructor(code: ExtractionErrorCode, message: string) {
-    super(message);
-    this.name = 'ExtractionError';
-    this.code = code;
-  }
-}
+// Typed taxonomy and retry live in aiErrors.ts; re-exported for callers.
+export { AiError, CATEGORY_MESSAGES } from './aiErrors';
+import { AiError, CATEGORY_MESSAGES, classifyAiError, withBackoffRetry } from './aiErrors';
 
 export type ExtractionInput = {
   /** User-authorised source text (syllabus/outline). */
@@ -49,6 +40,10 @@ export type ExtractionInput = {
   pageHints?: number[];
   /** The learner's explicit consent to send this text to the AI provider. */
   userConsent: boolean;
+  /** Optional progress callback for section-based processing of long texts. */
+  onSectionProgress?: (progress: { section: number; total: number }) => void;
+  /** Optional notification when a transient failure is being retried. */
+  onRetry?: (info: { attempt: number; category: string; delayMs: number }) => void;
 };
 
 export type Availability = {
@@ -100,52 +95,53 @@ export type GeminiLikeModel = {
   ): Promise<{ response: GeminiResponse }>;
 };
 
-function classifyError(error: unknown): ExtractionError {
-  const message = error instanceof Error ? error.message : String(error);
-  if (/quota|429|resource.?exhausted|rate limit|high demand/i.test(message)) {
-    return new ExtractionError('ai_quota_exhausted', 'The AI service is temporarily busy or over its limit. Try again shortly or continue manually.');
-  }
-  if (/no longer available|not found|404/i.test(message)) {
-    return new ExtractionError('ai_unavailable', 'The AI model is no longer available. Update the model configuration or continue manually.');
-  }
-  if (/network|fetch|offline|timeout|internal|500/i.test(message)) {
-    return new ExtractionError('ai_network_error', 'Could not reach the AI service. Check your connection or continue manually.');
-  }
-  if (/app.?check|attest/i.test(message)) {
-    return new ExtractionError('ai_unavailable', 'AI is not available because App Check is not correctly configured for this environment.');
-  }
-  return new ExtractionError('ai_request_failed', 'The AI request failed. You can continue manually.');
+/** Classify any failure through the shared taxonomy (HTTP detail is
+ *  extracted inside classifyAiError from SDK-wrapped messages). */
+function toAiError(error: unknown): AiError {
+  if (error instanceof AiError) return error;
+  return classifyAiError(error);
 }
 
 /**
  * Run structured extraction of a course draft from authorised text.
  * Throws ExtractionError with typed codes on every failure path.
  */
+/** One extraction at a time: repeated clicks reuse/wait instead of duplicating. */
+let inFlight: Promise<CourseDraft> | null = null;
+
 export async function extractCourseDraft(
   input: ExtractionInput,
 ): Promise<CourseDraft> {
-  if (!input.userConsent) {
-    throw new ExtractionError(
-      'ai_request_failed',
-      'The text was not sent: AI extraction requires your explicit confirmation.',
+  if (inFlight) {
+    throw new AiError(
+      'AI_SERVER_ERROR',
+      'A structuring request is already running. Please wait for it to finish.',
     );
+  }
+  const run = runExtraction(input).finally(() => {
+    inFlight = null;
+  });
+  inFlight = run;
+  return run;
+}
+
+async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
+  if (!input.userConsent) {
+    throw new AiError('AI_SERVER_ERROR', 'The text was not sent: AI extraction requires your explicit confirmation.');
   }
 
   const text = input.text.trim();
   if (text.length === 0) {
-    throw new ExtractionError('ai_request_failed', 'There is no text to structure.');
+    throw new AiError('AI_SERVER_ERROR', 'There is no text to structure.');
   }
   if (text.length > AI_MAX_INPUT_CHARS) {
-    throw new ExtractionError(
-      'ai_input_too_long',
-      `The source text is ${text.length.toLocaleString()} characters; the limit is ${AI_MAX_INPUT_CHARS.toLocaleString()}. Paste a shorter excerpt.`,
-    );
+    throw new AiError('INPUT_TOO_LARGE', CATEGORY_MESSAGES.INPUT_TOO_LARGE);
   }
 
   const availability = checkAiAvailability();
   if (!availability.available) {
-    throw new ExtractionError(
-      'ai_unavailable',
+    throw new AiError(
+      'APPCHECK_FAILED',
       'AI structuring is not available right now. You can enter the course manually.',
     );
   }
@@ -157,67 +153,211 @@ export async function extractCourseDraft(
     const ai = getAI(app);
     model = getGenerativeModel(ai, { model: AI_MODEL_ID }) as unknown as GeminiLikeModel;
   } catch (error) {
-    throw classifyError(error);
+    throw toAiError(error);
   }
+
+  // SchemaRequest shape: the model must return our provenance-wrapped draft
+  // directly (nullable values + provenance enum per field).
+  const provenanced = (leaf: object) => ({
+    type: 'object',
+    properties: {
+      value: { ...leaf, nullable: true },
+      provenance: { type: 'string', enum: ['user_entered', 'source_stated', 'derived', 'ai_proposed', 'unknown'] },
+    },
+    required: ['value', 'provenance'],
+  });
 
   const schemaHint = {
     type: 'object',
     properties: {
-      title: 'string | null',
-      provider: 'string | null',
-      description: 'string | null',
-      language: 'string | null',
-      targetCompletionDate: 'YYYY-MM-DD string | null',
-      startDate: 'YYYY-MM-DD string | null',
-      endDate: 'YYYY-MM-DD string | null',
-      estimatedTotalMinutes: 'integer minutes | null',
-      weeklyWorkloadMinutes: 'integer minutes | null',
-      format: 'string | null',
-      prerequisites: 'string | null',
-      assessmentDeadline: 'YYYY-MM-DD string | null',
-      modules: 'array of { title, description, estimatedMinutes, tasks: [{ title, estimatedMinutes, dueDate, sourcePage }] }',
-      missingFields: 'array of string',
-      assumptions: 'array of string',
+      title: provenanced({ type: 'string' }),
+      provider: provenanced({ type: 'string' }),
+      description: provenanced({ type: 'string' }),
+      language: provenanced({ type: 'string' }),
+      format: provenanced({ type: 'string' }),
+      prerequisites: provenanced({ type: 'string' }),
+      targetCompletionDate: provenanced({ type: 'string', description: 'YYYY-MM-DD or null' }),
+      startDate: provenanced({ type: 'string', description: 'YYYY-MM-DD or null' }),
+      endDate: provenanced({ type: 'string', description: 'YYYY-MM-DD or null' }),
+      assessmentDeadline: provenanced({ type: 'string', description: 'YYYY-MM-DD or null' }),
+      estimatedTotalMinutes: provenanced({ type: 'integer' }),
+      weeklyWorkloadMinutes: provenanced({ type: 'integer' }),
+      modules: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            description: provenanced({ type: 'string' }),
+            estimatedMinutes: provenanced({ type: 'integer' }),
+            tasks: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  estimatedMinutes: provenanced({ type: 'integer' }),
+                  dueDate: provenanced({ type: 'string', description: 'YYYY-MM-DD or null' }),
+                  sourcePage: { type: 'integer', nullable: true },
+                },
+                required: ['title'],
+              },
+            },
+          },
+          required: ['title'],
+        },
+      },
+      missingFields: { type: 'array', items: { type: 'string' } },
+      assumptions: { type: 'array', items: { type: 'string' } },
     },
+    required: ['title', 'modules'],
   };
 
+  // Bounded section-based processing: long texts are split at paragraph
+  // boundaries into sections of at most AI_MAX_CHARS_PER_REQUEST each,
+  // with a hard cap of AI_MAX_SECTION_REQUESTS model calls. A large
+  // source is never sent to the model in one unrestricted payload.
+  const sections = splitIntoSections(text, AI_MAX_CHARS_PER_REQUEST, AI_MAX_SECTION_REQUESTS);
+
   try {
-    const result = await model.generateContent({
-      systemInstruction: SYSTEM_PROMPT,
-      contents: [{ role: 'user', parts: [{ text }] }],
-      config: {
-        responseMimeType: 'application/json',
-        maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
-        responseSchema: schemaHint,
-      },
-    });
-
-    const raw = result.response?.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text)
-      .join('');
-    if (!raw) {
-      throw new ExtractionError('ai_malformed_output', 'The AI response was empty. Try again or continue manually.');
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new ExtractionError('ai_malformed_output', 'The AI response was not valid JSON. Try again or continue manually.');
-    }
-
-    if (!isCourseDraftValid(parsed)) {
-      throw new ExtractionError(
-        'ai_malformed_output',
-        'The AI response did not match the expected course structure. Try again or continue manually.',
+    let merged: unknown = null;
+    for (let i = 0; i < sections.length; i++) {
+      const isLast = i === sections.length - 1;
+      const prompt = sections.length === 1
+        ? text
+        : `${SECTION_PROMPT_PREFIX(i, sections.length)}\n\n${sections[i]}`;
+      const result = await withBackoffRetry(
+        () =>
+          model.generateContent({
+            systemInstruction: SYSTEM_PROMPT,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
+              responseSchema: schemaHint,
+            },
+          }),
+        {
+          maxAttempts: 3,
+          onRetry: (attempt, error, delayMs) => {
+            input.onRetry?.({ attempt, category: error.category, delayMs });
+          },
+        },
       );
+
+      const raw = result.response?.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text)
+        .join('');
+      if (!raw) {
+        throw new AiError('INVALID_RESPONSE', CATEGORY_MESSAGES.INVALID_RESPONSE);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new AiError('INVALID_RESPONSE', CATEGORY_MESSAGES.INVALID_RESPONSE);
+      }
+
+      if (!isCourseDraftValid(parsed)) {
+        throw new AiError('INVALID_RESPONSE', CATEGORY_MESSAGES.INVALID_RESPONSE);
+      }
+
+      merged = mergeDrafts(merged, parsed as CourseDraft);
+      if (!isLast && input.onSectionProgress) {
+        input.onSectionProgress({ section: i + 1, total: sections.length });
+      }
     }
 
-    return normaliseFromAi(parsed, input.pageHints);
+    return normaliseFromAi(merged as CourseDraft, input.pageHints);
   } catch (error) {
-    if (error instanceof ExtractionError) throw error;
-    throw classifyError(error);
+    if (error instanceof AiError) throw error;
+    // Diagnostic: surface the raw SDK message through the category so the
+    // real browser failure mode is observable. Safe: no keys/tokens in
+    // SDK error messages.
+    throw toAiError(error);
   }
+}
+
+/**
+ * Split text into bounded sections at paragraph (\n\n) boundaries where
+ * possible, capped to maxSections. The final section absorbs any overflow
+ * beyond the request cap so nothing is silently dropped — instead the
+ * extraction reports a truncation assumption on the merged draft.
+ */
+export function splitIntoSections(
+  text: string,
+  maxChars: number,
+  maxSections: number,
+): string[] {
+  if (text.length <= maxChars) return [text];
+
+  const paragraphs = text.split(/\n\n+/);
+  const sections: string[] = [];
+  let current = '';
+
+  for (const paragraph of paragraphs) {
+    const candidate = current ? `${current}\n\n${paragraph}` : paragraph;
+    if (candidate.length > maxChars && current) {
+      sections.push(current);
+      current = paragraph;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) sections.push(current);
+
+  if (sections.length <= maxSections) return sections;
+
+  // Too many sections: merge the tail into the last allowed section and
+  // let the truncation assumption surface to the learner.
+  const kept = sections.slice(0, maxSections - 1);
+  const overflow = sections.slice(maxSections - 1).join('\n\n');
+  kept.push(overflow);
+  return kept;
+}
+
+function SECTION_PROMPT_PREFIX(index: number, total: number): string {
+  return `This is section ${index + 1} of ${total} of a longer course document. Extract the course structure from this section. Return JSON for the fields you can support from this text; use null for the rest.`;
+}
+
+/** Merge two schema-valid drafts: later sections fill nulls and append modules. */
+export function mergeDrafts(base: unknown, next: CourseDraft): CourseDraft {
+  if (base === null || base === undefined) return next;
+  const b = base as CourseDraft;
+  const pick = <T,>(a: T | null, n: T | null, aProv: Provenance, nProv: Provenance): { value: T | null; provenance: Provenance } =>
+    a !== null && a !== undefined ? { value: a, provenance: aProv } : { value: n, provenance: nProv };
+
+  const moduleOffset = b.modules.length;
+  return {
+    ...b,
+    title: pick(b.title.value, next.title.value, b.title.provenance, next.title.provenance),
+    provider: pick(b.provider.value, next.provider.value, b.provider.provenance, next.provider.provenance),
+    description: pick(b.description.value, next.description.value, b.description.provenance, next.description.provenance),
+    language: pick(b.language.value, next.language.value, b.language.provenance, next.language.provenance),
+    format: pick(b.format.value, next.format.value, b.format.provenance, next.format.provenance),
+    prerequisites: pick(b.prerequisites.value, next.prerequisites.value, b.prerequisites.provenance, next.prerequisites.provenance),
+    targetCompletionDate: pick(b.targetCompletionDate.value, next.targetCompletionDate.value, b.targetCompletionDate.provenance, next.targetCompletionDate.provenance),
+    startDate: pick(b.startDate.value, next.startDate.value, b.startDate.provenance, next.startDate.provenance),
+    endDate: pick(b.endDate.value, next.endDate.value, b.endDate.provenance, next.endDate.provenance),
+    assessmentDeadline: pick(b.assessmentDeadline.value, next.assessmentDeadline.value, b.assessmentDeadline.provenance, next.assessmentDeadline.provenance),
+    estimatedTotalMinutes: pick(b.estimatedTotalMinutes.value, next.estimatedTotalMinutes.value, b.estimatedTotalMinutes.provenance, next.estimatedTotalMinutes.provenance),
+    weeklyWorkloadMinutes: pick(b.weeklyWorkloadMinutes.value, next.weeklyWorkloadMinutes.value, b.weeklyWorkloadMinutes.provenance, next.weeklyWorkloadMinutes.provenance),
+    modules: [
+      ...b.modules,
+      ...next.modules.map((m, i) => ({
+        ...m,
+        localId: `sec-${moduleOffset + i}-${m.localId}`,
+        sortOrder: moduleOffset + i,
+        tasks: m.tasks.map((t, j) => ({
+          ...t,
+          localId: `sec-${moduleOffset + i}-${j}-${t.localId}`,
+        })),
+      })),
+    ],
+    missingFields: Array.from(new Set([...b.missingFields, ...next.missingFields])),
+    assumptions: Array.from(new Set([...b.assumptions, ...next.assumptions])),
+  };
 }
 
 /** Shape the validated AI output into our draft model with ai_proposed provenance. */

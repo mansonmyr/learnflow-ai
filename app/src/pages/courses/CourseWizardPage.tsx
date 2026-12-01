@@ -17,7 +17,8 @@ import {
 } from '../../domain/wizardSteps';
 import { checkUrlPolicy, type UrlPolicyResult } from '../../domain/urlPolicy';
 import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
-import { checkAiAvailability, extractCourseDraft, ExtractionError } from '../../services/courseExtractionService';
+import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
+import { AiError } from '../../services/aiErrors';
 import { saveCourse, loadCourse } from '../../services/courseRepository';
 
 export const PROVENANCE_LABELS: Record<string, string> = {
@@ -222,7 +223,7 @@ export default function CourseWizardPage() {
       setStep(1); // Show the structured details for review
     } catch (error) {
       setAiState('error');
-      setAiError(error instanceof ExtractionError ? error.message : 'AI structuring failed.');
+      setAiError(error instanceof AiError ? error.message : 'AI structuring failed.');
     }
   };
 
