@@ -97,11 +97,11 @@ describe('extractPdfText', () => {
   });
 });
 
-describe('sample course syllabus PDF (real course material)', () => {
-  it('extracts the PMM030 microcredential spec end to end', async () => {
+describe('sample course syllabus PDF (synthetic 6-page fixture)', () => {
+  it('extracts the synthetic course specification end to end', async () => {
     const file = new File(
-      [new Uint8Array(readFileSync(resolve(FIXTURES, 'sample-syllabus-pmm030.pdf')))],
-      'sample-syllabus-pmm030.pdf',
+      [new Uint8Array(readFileSync(resolve(FIXTURES, 'sample-syllabus-6page.pdf')))],
+      'sample-syllabus-6page.pdf',
       { type: 'application/pdf' },
     );
     const result = await extractPdfText(file);
@@ -109,10 +109,11 @@ describe('sample course syllabus PDF (real course material)', () => {
     if (result.ok) {
       expect(result.totalPages).toBe(6);
       const allText = result.pageTexts.map((p) => p.text).join('\n');
-      expect(allText).toContain('PMM030 Information technology project management');
-      expect(allText).toContain('150 hours');
-      expect(allText).toContain('waterfall');
-      // Module list present with page reference
+      expect(allText).toContain('XYZ101 Example digital learning fundamentals');
+      expect(allText).toContain('120 hours');
+      expect(allText).toContain('Planning with availability');
+      expect(allText).toContain('50% is required to pass');
+      // Topic list is on page 2
       const topicPage = result.pageTexts.find((p) => p.text.includes('Topics covered'));
       expect(topicPage?.page).toBe(2);
     }

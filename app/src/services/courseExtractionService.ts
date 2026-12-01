@@ -217,7 +217,8 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
   // boundaries into sections of at most AI_MAX_CHARS_PER_REQUEST each,
   // with a hard cap of AI_MAX_SECTION_REQUESTS model calls. A large
   // source is never sent to the model in one unrestricted payload.
-  const sections = splitIntoSections(text, AI_MAX_CHARS_PER_REQUEST, AI_MAX_SECTION_REQUESTS);
+  const split = splitIntoSections(text, AI_MAX_CHARS_PER_REQUEST, AI_MAX_SECTION_REQUESTS);
+  const sections = split.sections;
 
   try {
     let merged: unknown = null;
@@ -269,7 +270,14 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
       }
     }
 
-    return normaliseFromAi(merged as CourseDraft, input.pageHints);
+    const draft = normaliseFromAi(merged as CourseDraft, input.pageHints);
+    if (split.truncated) {
+      draft.assumptions.push(
+        `Only the first ${split.processedChars.toLocaleString()} of ${split.originalChars.toLocaleString()} characters were structured (processing limit). The remaining source text was not analysed — review the result and add missing modules manually.`,
+      );
+      draft.missingFields.push('partial_coverage');
+    }
+    return draft;
   } catch (error) {
     if (error instanceof AiError) throw error;
     // Diagnostic: surface the raw SDK message through the category so the
@@ -285,12 +293,21 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
  * beyond the request cap so nothing is silently dropped — instead the
  * extraction reports a truncation assumption on the merged draft.
  */
+export type SectionSplitResult = {
+  sections: string[];
+  truncated: boolean;
+  originalChars: number;
+  processedChars: number;
+};
+
 export function splitIntoSections(
   text: string,
   maxChars: number,
   maxSections: number,
-): string[] {
-  if (text.length <= maxChars) return [text];
+): SectionSplitResult {
+  if (text.length <= maxChars) {
+    return { sections: [text], truncated: false, originalChars: text.length, processedChars: text.length };
+  }
 
   const paragraphs = text.split(/\n\n+/);
   const sections: string[] = [];
@@ -307,14 +324,27 @@ export function splitIntoSections(
   }
   if (current) sections.push(current);
 
-  if (sections.length <= maxSections) return sections;
+  if (sections.length <= maxSections) {
+    return {
+      sections,
+      truncated: false,
+      originalChars: text.length,
+      processedChars: sections.join('').length,
+    };
+  }
 
   // Too many sections: merge the tail into the last allowed section and
-  // let the truncation assumption surface to the learner.
+  // surface an explicit partial-coverage warning to the learner.
   const kept = sections.slice(0, maxSections - 1);
   const overflow = sections.slice(maxSections - 1).join('\n\n');
   kept.push(overflow);
-  return kept;
+  const processedChars = kept.join('').length;
+  return {
+    sections: kept,
+    truncated: true,
+    originalChars: text.length,
+    processedChars,
+  };
 }
 
 function SECTION_PROMPT_PREFIX(index: number, total: number): string {

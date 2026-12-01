@@ -116,9 +116,28 @@ export function classifyAiError(
     });
   }
 
-  if (/network|fetch|offline|timeout|ENOTFOUND|ECONNREFUSED/i.test(combined)) {
+  // Genuinely network-level failures. NOTE: every SDK error message contains
+  // the phrase "Error fetching from <url>" — that alone must not classify as
+  // a network failure. Network errors are failures with no HTTP status at
+  // all, or explicit low-level network indicators.
+  const hasHttpStatus = /\[\d{3}\s|HTTP \d{3}/.test(combined) || httpStatus !== undefined;
+  const lowLevelNetwork = /offline|timeout|ENOTFOUND|ECONNREFUSED|Failed to fetch|network error|ERR_/i.test(combined);
+  if (!hasHttpStatus && lowLevelNetwork) {
     return new AiError('NETWORK_ERROR', CATEGORY_MESSAGES.NETWORK_ERROR, {
       retriable: true,
+    });
+  }
+  if (lowLevelNetwork) {
+    return new AiError('NETWORK_ERROR', CATEGORY_MESSAGES.NETWORK_ERROR, {
+      retriable: true,
+    });
+  }
+
+  // Malformed request construction (our bug): 400 with Invalid payload.
+  if (httpStatus === 400 || /Invalid JSON payload/i.test(combined)) {
+    return new AiError('AI_SERVER_ERROR', CATEGORY_MESSAGES.AI_SERVER_ERROR, {
+      retriable: false,
+      httpStatus,
     });
   }
 
@@ -129,6 +148,7 @@ export function classifyAiError(
 
   return new AiError('AI_SERVER_ERROR', CATEGORY_MESSAGES.AI_SERVER_ERROR, {
     retriable: true,
+    httpStatus,
   });
 }
 
