@@ -5,12 +5,31 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../src/lib/firebase', () => ({
+  getFirebaseServices: () => ({
+    app: {},
+    auth: { currentUser: { getIdToken: async () => 'test-id-token' } },
+    db: {},
+    appCheckEnabled: true,
+  }),
+}));
+
 import {
   isSafePublicUrl,
-  looksLikeSyllabus,
   readCoursePage,
   READER_MAX_BYTES,
 } from '../src/services/courseUrlReader';
+import { looksLikeSyllabus } from '../src/domain/coursePageExtraction';
+
+function mockFunctionOnce(status: number, body: Record<string, unknown>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input) => {
+    const url = typeof input === 'string' ? input : (input as { url: string }).url;
+    if (url.includes('/.netlify/functions/read-course-page')) {
+      return new Response(JSON.stringify(body), { status });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+}
 
 const HTML_WITH_JSONLD = `<!doctype html><html lang="en"><head>
 <title>Intro to Data Analysis | Example University</title>
@@ -116,78 +135,77 @@ describe('readCoursePage — local policy', () => {
   });
 });
 
-describe('readCoursePage — retrieval statuses (mocked responses)', () => {
-  it('403 → authentication_required with truthful message', async () => {
-    mockFetchOnce(403, 'Forbidden');
+describe('readCoursePage — retrieval statuses (function endpoint mocked)', () => {
+  // readCoursePage posts to /.netlify/functions/read-course-page with the
+  // caller's ID token (stubbed in the top-level firebase mock). The endpoint
+  // itself is mocked per-test below.
+
+  it('403 from function → authentication_required with truthful message', async () => {
+    mockFunctionOnce(200, {
+      ok: false,
+      outcome: 'http_forbidden',
+      message: 'The site refused this request (HTTP 403).',
+    });
     const result = await readCoursePage('https://blocked.example.com/course/x');
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.status).toBe('authentication_required');
-      expect(result.httpStatus).toBe(403);
       expect(result.message).toContain('403');
     }
   });
 
   it('401 → authentication_required', async () => {
-    mockFetchOnce(401, 'Unauthorized');
+    mockFunctionOnce(200, {
+      ok: false,
+      outcome: 'authentication_required',
+      message: 'This page requires sign-in on the provider site.',
+    });
     const result = await readCoursePage('https://login.example.com/course/x');
     expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.status).toBe('authentication_required');
-      expect(result.message).toContain('sign-in');
-    }
+    if (!result.ok) expect(result.status).toBe('authentication_required');
   });
 
   it('429 → temporary_failure, not a policy claim', async () => {
-    mockFetchOnce(429, 'rate limited');
+    mockFunctionOnce(200, {
+      ok: false,
+      outcome: 'rate_limited',
+      message: 'The site is rate-limiting requests. Try again later.',
+    });
     const result = await readCoursePage('https://busy.example.com/course/x');
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.status).toBe('temporary_failure');
-      expect(result.message).toContain('rate-limiting');
+      expect(result.message).toContain('temporarily limited requests');
     }
   });
 
-  it('500 → temporary_failure', async () => {
-    mockFetchOnce(500, 'oops');
+  it('500 → page_inaccessible with HTTP status named', async () => {
+    mockFunctionOnce(200, {
+      ok: false,
+      outcome: 'network_error',
+      message: 'The site returned a server error.',
+    });
     const result = await readCoursePage('https://broken.example.com/course/x');
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.status).toBe('temporary_failure');
+    if (!result.ok) expect(result.status).toBe('page_inaccessible');
   });
 
-  it('404 → page_inaccessible with HTTP status named', async () => {
-    mockFetchOnce(404, 'gone');
-    const result = await readCoursePage('https://gone.example.com/course/x');
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.status).toBe('page_inaccessible');
-      expect(result.httpStatus).toBe(404);
-    }
-  });
-
-  it('network failure (fetch throws) → page_inaccessible with honest CORS wording', async () => {
+  it('function unreachable → temporary_failure with service wording', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    const result = await readCoursePage('https://cors-blocked.example.com/course/x');
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.status).toBe('page_inaccessible');
-      expect(result.message).toContain('cross-origin');
-    }
-  });
-
-  it('timeout (AbortError) → temporary_failure', async () => {
-    const abortError = new DOMException('The operation was aborted.', 'AbortError');
-    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(abortError);
-    const result = await readCoursePage('https://slow.example.com/course/x');
+    const result = await readCoursePage('https://whatever.example.com/course/x');
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.status).toBe('temporary_failure');
-      expect(result.message).toContain('too long');
+      expect(result.message).toContain('page-reading service');
     }
   });
 
   it('non-HTML content type → unsupported_content', async () => {
-    mockFetchOnce(200, '{"json":true}', 'application/json');
+    mockFunctionOnce(200, {
+      ok: false,
+      outcome: 'invalid_content_type',
+      message: 'That address did not return a web page.',
+    });
     const result = await readCoursePage('https://api.example.com/course/x');
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -195,11 +213,41 @@ describe('readCoursePage — retrieval statuses (mocked responses)', () => {
       expect(result.message).toContain('did not return a web page');
     }
   });
-});
 
+  it('policy hosts (Udemy/Coursera) are refused locally before the function is called', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch');
+    const result = await readCoursePage('https://www.udemy.com/course/data-course/');
+    expect(spy).not.toHaveBeenCalled();
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.status).toBe('retrieval_prohibited');
+  });
+
+  it('private/loopback targets are rejected locally before the function is called', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch');
+    const result = await readCoursePage('http://localhost:9999/secret');
+    expect(spy).not.toHaveBeenCalled();
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toContain('private');
+  });
+});
 describe('readCoursePage — successful extraction (mocked HTML)', () => {
   it('extracts JSON-LD Course data → retrieved_full with syllabus detected', async () => {
-    mockFetchOnce(200, HTML_WITH_JSONLD);
+    mockFunctionOnce(200, {
+      ok: true,
+      outcome: 'success',
+      message: 'Course page retrieved.',
+      url: 'https://www.example-university.edu/course/data-analysis',
+      content: {
+        title: 'Intro to Data Analysis',
+        description: 'Learn to analyse data with spreadsheets and charts.',
+        provider: 'Example University',
+        hasStructuredData: true,
+        headings: ['Module 1: Spreadsheets and data cleaning', 'Module 2: Charts and visualisation', 'Module 3: Summary statistics'],
+        syllabusFound: true,
+        url: 'https://www.example-university.edu/course/data-analysis',
+        language: 'en',
+      },
+    });
     const result = await readCoursePage('https://www.example-university.edu/course/data-analysis');
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -214,7 +262,22 @@ describe('readCoursePage — successful extraction (mocked HTML)', () => {
   });
 
   it('marketing-only page → retrieved_metadata with an honest no-syllabus note', async () => {
-    mockFetchOnce(200, HTML_MARKETING_ONLY);
+    mockFunctionOnce(200, {
+      ok: true,
+      outcome: 'no_syllabus',
+      message: 'Course information was retrieved, but no syllabus outline was found.',
+      url: 'https://www.example-academy.edu/course/cloud',
+      content: {
+        title: 'Advanced Cloud Course',
+        description: 'Become a cloud expert with our amazing course!',
+        provider: null,
+        hasStructuredData: false,
+        headings: ['Why choose us', 'Testimonials'],
+        syllabusFound: false,
+        url: 'https://www.example-academy.edu/course/cloud',
+        language: 'en',
+      },
+    });
     const result = await readCoursePage('https://www.example-academy.edu/course/cloud');
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -226,12 +289,18 @@ describe('readCoursePage — successful extraction (mocked HTML)', () => {
     }
   });
 
-  it('oversized responses are truncated at the reader cap without crashing', async () => {
-    const huge = '<html><head><title>Big</title></head><body>' + 'x'.repeat(READER_MAX_BYTES + 100_000);
-    mockFetchOnce(200, huge);
+  it('oversized responses are rejected server-side (response_too_large)', async () => {
+    mockFunctionOnce(200, {
+      ok: false,
+      outcome: 'response_too_large',
+      message: 'That page is too large to read here.',
+    });
     const result = await readCoursePage('https://big.example.edu/course/x');
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.metadata.title).toBe('Big');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe('unsupported_content');
+      expect(result.message).toContain('too large');
+    }
   });
 
   it('response-size limit constant is 2 MB', async () => {
