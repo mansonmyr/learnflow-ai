@@ -36,14 +36,17 @@ None. A clean scaffold will be created with the smallest dependency set:
 
 ## 4. Authentication provider status
 
-- **Email/Password: ENABLED — verified.** An Identity Toolkit sign-up probe returned a successfully created user (probe account deleted afterwards / to be deleted; see pending items). The empty-body probe returned `ADMIN_ONLY_OPERATION` as expected for a disabled/misconfigured path, confirming the endpoint is live for the project.
-- **Google sign-in: NOT YET VERIFIED — pending.** The product owner has requested Email/Password + Google (latest instruction). The Google provider must be enabled in the console before it will work; email/password is the only verified provider at audit time. The sign-in UI will include Google and degrade with a clear error if the provider is disabled.
+- **Email/Password: ENABLED — verified.** An Identity Toolkit sign-up probe returned a successfully created user. The temporary probe account was deleted afterwards and the deletion **confirmed** (follow-up sign-in returns `INVALID_LOGIN_CREDENTIALS`). Two additional throwaway probe accounts created for the Firestore connectivity check were also deleted.
+- **Google sign-in: PENDING CONSOLE ACTION.** The product owner will enable the Google provider in the Firebase console. The sign-in UI includes Google with explicit error handling (`auth/operation-not-allowed`, `auth/popup-*`, `auth/unauthorized-domain`) until it is enabled.
 
 ## 5. Firestore database and security configuration
 
-- **Database created: reported by product owner, pending independent verification** (the REST endpoint returns 401 without credentials, which is expected). The Phase 1 integration test against the real project will confirm.
-- Location/region: unverified (product owner did not state; recommended asia-southeast1).
-- Security rules: none exist in the repo. Phase 1 will add `firestore.rules` with default-deny and user-scoped access, tested with the Emulator Suite.
+- **Database: VERIFIED via Firebase CLI (project list + databases:list).**
+  - Name: `projects/learnflow-994e7/databases/(default)`
+  - **Location: `asia-southeast1` (Singapore)** — retrieved from the live database metadata, not assumed.
+  - Type: `FIRESTORE_NATIVE`, edition `STANDARD`, `freeTier: true` (consistent with the Spark plan constraint).
+  - Created 2026-12-01. No other databases exist; none were created or modified by the implementation.
+- Security rules: shipped in `app/firestore.rules` (default-deny, user-scoped), **tested against the Firestore Emulator (6 passing rule tests) and deployed to production** on 1 Dec 2026.
 
 ## 6. App Check configuration
 
@@ -83,11 +86,11 @@ P0 features from the PRD's non-goals (fridge inventory, break logging, ambient a
 
 | Item | How it will be verified |
 |---|---|
-| Google auth provider enabled | Sign-in flow against the live project in Phase 1 verification |
-| Firestore database reachable, region | Phase 1 integration smoke test (authenticated read/write via web SDK) |
-| Firebase Spark plan (no billing) | Console-only; assumed per product owner statement |
+| Google auth provider enabled | Sign-in flow against the live project once the product owner enables it |
 | App Check production site key | Console; needed at Phase 2 AI wiring |
 | Netlify site | Created by product owner after first commits |
+
+**Resolved during Phase 1:** Firestore region (asia-southeast1), database accessibility (authenticated probes), probe-account deletion, Email/Password provider, security-rule deployment.
 
 ---
 
