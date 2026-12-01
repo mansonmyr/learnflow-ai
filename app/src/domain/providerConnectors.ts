@@ -365,13 +365,23 @@ const MICROSOFT_LEARN_ADAPTER: CourseProviderAdapter = {
 // ------------------------------------------------------ Coursera
 
 /**
- * Coursera Catalog API — api.coursera.org responds publicly today (verified
- * live: courses.v1 with fields + slug lookup, partners.v1, instructors.v1).
- * Data USE is governed by the Developer Program Agreement: enrolment in the
- * developer program (building.coursera.org/developer-program) requires
- * accepting the agreement; the ToS restricts scraping/TDM without consent.
- * LearnFlow treats API metadata retrieval as available, with downstream AI
- * structuring gated on the agreement — hence approval_required for AI use.
+ * Coursera catalogue endpoints — STATUS DISTINCTIONS (PART C):
+ *  - Technically accessible: YES (api.coursera.org courses.v1 / partners.v1 /
+ *    instructors.v1 return HTTP 200 without credentials — verified live).
+ *  - Officially documented as an authorised Developer Program API: NOT
+ *    VERIFIED — dev.coursera.com is a JS app whose API listing could not be
+ *    read non-interactively; first-party documentation of these exact public
+ *    endpoints is unconfirmed.
+ *  - Developer Program registration: NOT COMPLETED by the product owner.
+ *  - Metadata storage permitted: UNCONFIRMED.
+ *  - AI processing permitted: NO (explicitly gated pending written terms).
+ *  - Public application distribution: UNCONFIRMED.
+ * Coursera ToS (effective 1 Jan 2026) prohibits scraping/text-mining without
+ * prior written consent. Because the endpoints are open catalogue interfaces
+ * rather than scraped HTML, LearnFlow retrieves catalogue metadata, keeps
+ * attribution, and gates ALL downstream AI processing until the Developer
+ * Program Agreement is accepted. The course remains fully importable
+ * (recognise, retrieve, review, edit, save) in the meantime.
  */
 const COURSERA_API_BASE = 'https://api.coursera.org/api';
 
@@ -403,7 +413,7 @@ async function fetchCoursera(_url: URL, courseId: string): Promise<UnifiedCourse
   if (!course) throw new Error('COURSERA_NOT_FOUND');
 
   const meta = emptyUnifiedMetadata(`https://www.coursera.org/learn/${courseId}`);
-  const api: Provenance = 'confirmed_api';
+  const api: Provenance = 'permitted_public_metadata';
   meta.title = { value: course.name ?? null, provenance: api };
   meta.description = { value: course.description ?? null, provenance: api };
   meta.language = {
@@ -422,8 +432,11 @@ async function fetchCoursera(_url: URL, courseId: string): Promise<UnifiedCourse
   meta.retrievedAt = new Date().toISOString();
   // Catalogue API access is open, but downstream AI structuring requires
   // acceptance of the Developer Program Agreement — unconfirmed here.
+  // Provenance is 'permitted_public_metadata' (not confirmed_api) because
+  // first-party documentation of these endpoints as an authorised API is
+  // unverified.
   meta.aiProcessingPermitted = false;
-  meta.dataUsePermission = 'confirmed_api';
+  meta.dataUsePermission = 'permitted_public_metadata';
 
   // Partner (institution) and instructor names via detail endpoints.
   if (course.partnerIds?.[0]) {

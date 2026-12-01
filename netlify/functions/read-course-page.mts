@@ -73,7 +73,9 @@ export const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
  */
 export type ProviderPolicy = 'prohibited' | 'allowed';
 
-const PROHIBITED_PROVIDERS = ['udemy.com', 'coursera.org'];
+// Udemy remains restricted by documented policy; Coursera routes through the
+// adapter registry (Catalog API connector).
+const PROHIBITED_PROVIDERS = ['udemy.com'];
 
 export function providerPolicyFor(hostname: string): ProviderPolicy {
   const host = hostname.toLowerCase();

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:rules": "vitest run tests/firestore.rules.test.ts",
-    "emulators": "firebase emulators:start --only firestore --project learnflow-994e7"
+    "emulators": "firebase emulators:start --only firestore --project learnflow-994e7",
+    "test:live": "vitest run tests/microsoftLearnAdapter.test.ts tests/netlifyLiveSmoke.test.ts tests/courseraEndToEnd.test.ts"
   },
   "dependencies": {
     "firebase": "^13.4.0",

@@ -35,7 +35,6 @@ export type UrlPolicyResult = {
  */
 export const RESTRICTED_DOMAINS: readonly string[] = [
   'udemy.com',
-  'coursera.org',
 ];
 
 /**

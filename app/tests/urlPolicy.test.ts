@@ -41,16 +41,17 @@ describe('checkUrlPolicy — restricted providers', () => {
     }
   });
 
-  it('marks coursera.org and every subdomain as restricted', () => {
+  it('coursera.org is NOT policy-restricted (routes through the connector registry)', () => {
     for (const url of [
       'https://www.coursera.org/learn/machine-learning',
       'https://coursera.org',
       'https://learner.coursera.org',
     ]) {
       const result = checkUrlPolicy(url);
-      expect(result.status).toBe('policy_restricted');
+      // Unknown-domain handling (no fetch) but NOT a policy restriction —
+      // the provider connector registry handles Coursera retrieval.
+      expect(result.status).toBe('unknown_domain');
       expect(result.fetchPerformed).toBe(false);
-      expect(result.messageCode).toBe('PROVIDER_AUTOMATED_ACCESS_RESTRICTED');
     }
   });
 
@@ -142,8 +143,8 @@ describe('checkUrlPolicy — URL hygiene', () => {
     expect(result.normalizedUrl).toBe('https://example.com/page');
   });
 
-  it('keeps the restricted registry non-empty and stable', () => {
+  it('keeps the restricted registry non-empty; coursera routes via connectors', () => {
     expect(RESTRICTED_DOMAINS).toContain('udemy.com');
-    expect(RESTRICTED_DOMAINS).toContain('coursera.org');
+    expect(RESTRICTED_DOMAINS).not.toContain('coursera.org');
   });
 });

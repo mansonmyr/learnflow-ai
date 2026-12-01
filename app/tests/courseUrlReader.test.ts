@@ -104,18 +104,57 @@ describe('isSafePublicUrl — SSRF guards', () => {
 });
 
 describe('readCoursePage — local policy', () => {
-  it('refuses to fetch Udemy/Coursera (policy hosts) and says so truthfully', async () => {
+  it('Udemy is refused locally (documented policy); Coursera reaches the function', async () => {
     const spy = vi.spyOn(globalThis, 'fetch');
     const udemy = await readCoursePage('https://www.udemy.com/course/data-course/');
-    const coursera = await readCoursePage('https://www.coursera.org/learn/ml-intro/');
     expect(spy).not.toHaveBeenCalled();
     expect(udemy.ok).toBe(false);
     if (!udemy.ok) {
       expect(udemy.status).toBe('retrieval_prohibited');
       expect(udemy.message).toContain('prohibits automated page retrieval');
     }
-    expect(coursera.ok).toBe(false);
-    if (!coursera.ok) expect(coursera.status).toBe('retrieval_prohibited');
+
+    // Coursera is NOT blocked locally — the reader calls the function.
+    const functionSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input) => {
+      const url = typeof input === 'string' ? input : (input as { url: string }).url;
+      expect(url).toContain('/.netlify/functions/read-course-page');
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          outcome: 'no_syllabus',
+          message: 'Course information was retrieved, but no syllabus outline was found.',
+          url: 'https://www.coursera.org/learn/ml-intro',
+          content: {
+            title: { value: 'Machine Learning Intro', provenance: 'permitted_public_metadata' },
+            description: { value: 'A course about ML.', provenance: 'permitted_public_metadata' },
+            instructors: { value: ['Prof X'], provenance: 'permitted_public_metadata' },
+            institution: { value: 'Test University', provenance: 'permitted_public_metadata' },
+            language: { value: 'en', provenance: 'permitted_public_metadata' },
+            durationMinutes: { value: null, provenance: 'unverified' },
+            learningObjectives: { value: [], provenance: 'unverified' },
+            modules: { value: [], provenance: 'permitted_public_metadata' },
+            lessons: { value: [], provenance: 'permitted_public_metadata' },
+            provider: 'Coursera',
+            hasStructuredData: false,
+            syllabusFound: false,
+            url: 'https://www.coursera.org/learn/ml-intro',
+            retrievalMethod: 'official_api',
+            retrievedAt: '2026-12-01T12:00:00.000Z',
+            aiProcessingPermitted: false,
+            dataUsePermission: 'permitted_public_metadata',
+          },
+        }),
+        { status: 200 },
+      );
+    });
+    const coursera = await readCoursePage('https://www.coursera.org/learn/ml-intro/');
+    expect(functionSpy).toHaveBeenCalled();
+    expect(coursera.ok).toBe(true);
+    if (coursera.ok) {
+      expect(coursera.metadata.title).toBe('Machine Learning Intro');
+      expect(coursera.metadata.provider).toBe('Coursera');
+      expect(coursera.metadata.aiProcessingPermitted).toBe(false);
+    }
   });
 
   it('invalid URLs are rejected before any request', async () => {

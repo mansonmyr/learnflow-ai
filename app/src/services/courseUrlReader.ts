@@ -97,7 +97,9 @@ export type ReaderResult = ReaderSuccess | ReaderFailure;
 // ---------------------------------------------------------------- guards
 
 /** Hosts the local policy gate prohibits fetching (Udemy/Coursera terms). */
-const POLICY_PROHIBITED_DOMAINS = ['udemy.com', 'coursera.org'];
+// Udemy remains restricted by documented policy; Coursera routes through the
+// provider connector registry (its Catalog API adapter handles retrieval).
+const POLICY_PROHIBITED_DOMAINS = ['udemy.com'];
 
 function isPolicyProhibited(hostname: string): boolean {
   return POLICY_PROHIBITED_DOMAINS.some(

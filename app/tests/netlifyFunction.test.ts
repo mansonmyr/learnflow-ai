@@ -47,9 +47,9 @@ describe('netlify function — pipeline pieces (real code)', () => {
     expect(isPrivateAddress('www.udemy.com')).toBe(false);
   });
 
-  it('providerPolicyFor: udemy/coursera prohibited; unknown hosts allowed', () => {
+  it('providerPolicyFor: udemy prohibited; coursera allowed (connector-routed)', () => {
     expect(providerPolicyFor('www.udemy.com')).toBe('prohibited');
-    expect(providerPolicyFor('coursera.org')).toBe('prohibited');
+    expect(providerPolicyFor('coursera.org')).toBe('allowed');
     expect(providerPolicyFor('learn.microsoft.com')).toBe('allowed');
     expect(providerPolicyFor('some-open-edx.example.edu')).toBe('allowed');
   });
