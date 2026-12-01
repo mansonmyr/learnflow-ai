@@ -16,6 +16,7 @@ import {
   validateStep,
 } from '../../domain/wizardSteps';
 import { recogniseCourseUrl, type RecognitionResult } from '../../domain/providerRecognition';
+import { readCoursePage, type ReaderResult } from '../../services/courseUrlReader';
 import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
 import { AiError } from '../../services/aiErrors';
@@ -64,6 +65,9 @@ export default function CourseWizardPage() {
   const [urlInput, setUrlInput] = useState('');
   const [urlRecognition, setUrlRecognition] = useState<RecognitionResult | null>(null);
   const [urlProvider, setUrlProvider] = useState<string | null>(null);
+  const [readerResult, setReaderResult] = useState<ReaderResult | null>(null);
+  const [readerStage, setReaderStage] = useState<string | null>(null);
+  const [readerBusy, setReaderBusy] = useState(false);
 
   // PDF state (stage 1) — progress is managed inside SourceStage
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
@@ -297,6 +301,20 @@ export default function CourseWizardPage() {
               setUrlInput={setUrlInput}
               recognition={urlRecognition}
               setRecognition={setUrlRecognition}
+              readerResult={readerResult}
+              readerStage={readerStage}
+              readerBusy={readerBusy}
+              clearReader={() => setReaderResult(null)}
+              onReadPage={async () => {
+                setReaderBusy(true);
+                setReaderStage(null);
+                setReaderResult(null);
+                const result = await readCoursePage(urlInput.trim(), (stage) =>
+                  setReaderStage(stage),
+                );
+                setReaderResult(result);
+                setReaderBusy(false);
+              }}
               onUrlSaved={(normalized, provider) => {
                 sessionStorage.setItem('learnflow-intake-url', normalized);
                 if (provider) sessionStorage.setItem('learnflow-intake-provider', provider);
@@ -461,6 +479,11 @@ type SourceStageProps = {
   setUrlInput: (u: string) => void;
   recognition: RecognitionResult | null;
   setRecognition: (r: RecognitionResult | null) => void;
+  readerResult: ReaderResult | null;
+  readerStage: string | null;
+  readerBusy: boolean;
+  onReadPage: () => void;
+  clearReader: () => void;
   onUrlSaved: (normalized: string, provider?: string) => void;
 };
 
@@ -469,6 +492,7 @@ function SourceStage(props: SourceStageProps) {
     method, setMethod, pasteText, setPasteText, onPasteContinue,
     pdfResult, setPdfResult, onPdfExtracted,
     urlInput, setUrlInput, recognition, setRecognition, onUrlSaved,
+    readerResult, readerStage, readerBusy, onReadPage, clearReader,
   } = props;
 
   const [busy, setBusy] = useState(false);
@@ -615,6 +639,11 @@ function SourceStage(props: SourceStageProps) {
           setUrlInput={setUrlInput}
           recognition={recognition}
           setRecognition={setRecognition}
+          readerResult={readerResult}
+          readerStage={readerStage}
+          readerBusy={readerBusy}
+          onReadPage={onReadPage}
+          clearReader={clearReader}
           onUrlSaved={onUrlSaved}
           setPasteText={setPasteText}
           onPasteContinue={onPasteContinue}
@@ -631,6 +660,11 @@ function UrlImportStage({
   setUrlInput,
   recognition,
   setRecognition,
+  readerResult,
+  readerStage,
+  readerBusy,
+  onReadPage,
+  clearReader,
   onUrlSaved,
   setPasteText,
   onPasteContinue,
@@ -639,6 +673,11 @@ function UrlImportStage({
   setUrlInput: (u: string) => void;
   recognition: RecognitionResult | null;
   setRecognition: (r: RecognitionResult | null) => void;
+  readerResult: ReaderResult | null;
+  readerStage: string | null;
+  readerBusy: boolean;
+  onReadPage: () => void;
+  clearReader: () => void;
   onUrlSaved: (normalized: string, provider?: string) => void;
   setPasteText: (t: string) => void;
   onPasteContinue: (overrideText?: string) => void;
@@ -754,12 +793,14 @@ function UrlImportStage({
     );
   }
 
-  // Rejection or nothing checked yet.
+  // Rejection, reader result, or nothing checked yet.
   return (
     <div className="source-panel">
       <p className="muted">
-        The address is checked locally before anything happens. LearnFlow does
-        not automatically fetch course pages.
+        LearnFlow reads publicly accessible course pages to extract the title,
+        description and any visible syllabus outline. Sites that block
+        automated reading (login walls, bot protection) are reported honestly
+        — you can always paste the information instead.
       </p>
       <label htmlFor="wiz-url" className="field-label">Course URL</label>
       <input
@@ -770,19 +811,51 @@ function UrlImportStage({
         onChange={(e) => {
           setUrlInput(e.target.value);
           setRecognition(null);
+          clearReader();
         }}
       />
       <div className="wizard-inline-actions">
         <button
           type="button"
+          className="btn btn-primary"
+          disabled={urlInput.trim().length === 0 || readerBusy}
+          onClick={onReadPage}
+        >
+          {readerBusy ? 'Reading…' : 'Read Course Page'}
+        </button>
+        <button
+          type="button"
           className="btn btn-secondary"
-          disabled={urlInput.trim().length === 0}
+          disabled={urlInput.trim().length === 0 || readerBusy}
           onClick={handleCheck}
         >
-          Check link
+          Check provider
         </button>
       </div>
-      {recognition && !recognition.ok && (
+
+      {readerBusy && readerStage && (
+        <div className="state" role="status" aria-live="polite">
+          <p><strong>{readerStage}</strong></p>
+          <p className="muted">Actual retrieval stage — no estimate.</p>
+        </div>
+      )}
+
+      {readerResult && !readerResult.ok && (
+        <div className="state state-notice" role="status">
+          <p>{readerResult.message}</p>
+          <div className="wizard-inline-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => onUrlSaved(urlInput.trim())}>
+              Save link & continue →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {readerResult && readerResult.ok && (
+        <ReaderResultPanel result={readerResult} onUrlSaved={onUrlSaved} setPasteText={setPasteText} onPasteContinue={onPasteContinue} />
+      )}
+
+      {recognition && !recognition.ok && !readerResult && (
         <div className="state state-notice" role="status">
           <p>{recognition.message}</p>
           {recognition.outcome !== 'invalid_url' && recognition.outcome !== 'unsafe_url' && (
@@ -798,6 +871,112 @@ function UrlImportStage({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Reader success panel: extracted metadata preview + onward actions. */
+function ReaderResultPanel({
+  result,
+  onUrlSaved,
+  setPasteText,
+  onPasteContinue,
+}: {
+  result: Extract<ReaderResult, { ok: true }>;
+  onUrlSaved: (normalized: string, provider?: string) => void;
+  setPasteText: (t: string) => void;
+  onPasteContinue: (overrideText?: string) => void;
+}) {
+  const { metadata } = result;
+  const [editedTitle, setEditedTitle] = useState(metadata.title ?? '');
+  const [editedDescription, setEditedDescription] = useState(metadata.description ?? '');
+  const [editable, setEditable] = useState(false);
+
+  const statusLabel: Record<string, string> = {
+    retrieved_full: 'Course page read — structured course data found',
+    retrieved_metadata: 'Course page read — title and description extracted',
+  };
+
+  return (
+    <div className="source-panel">
+      <div className="state state-notice" role="status">
+        <p><strong>{statusLabel[result.status] ?? 'Page read'}.</strong></p>
+        <p className="muted">{result.note}</p>
+        <p className="muted">
+          Source: {metadata.url}
+          {metadata.provider ? ` · ${metadata.provider}` : ''}
+        </p>
+      </div>
+
+      {metadata.headings.length > 0 && (
+        <div className="field">
+          <label>Headings found on the page {result.syllabusFound ? '(looks like a syllabus outline)' : '(no syllabus vocabulary detected)'}</label>
+          <ul className="task-view-list">
+            {metadata.headings.slice(0, 10).map((h) => (
+              <li key={h}><span className="task-view-title">{h}</span></li>
+            ))}
+          </ul>
+          {!result.syllabusFound && (
+            <p className="muted">
+              A marketing page does not equal a syllabus — add the module
+              outline yourself below if these headings are not the real structure.
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="field">
+        <label htmlFor="reader-title">Course title</label>
+        <input
+          id="reader-title"
+          type="text"
+          value={editable ? editedTitle : (metadata.title ?? '')}
+          onChange={(e) => setEditedTitle(e.target.value)}
+          readOnly={!editable}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="reader-desc">Description</label>
+        <textarea
+          id="reader-desc"
+          rows={4}
+          value={editable ? editedDescription : (metadata.description ?? '')}
+          onChange={(e) => setEditedDescription(e.target.value)}
+          readOnly={!editable}
+        />
+      </div>
+
+      <div className="wizard-inline-actions">
+        {!editable && (
+          <button type="button" className="btn btn-secondary" onClick={() => { setEditable(true); setEditedTitle(metadata.title ?? ''); setEditedDescription(metadata.description ?? ''); }}>
+            Edit extracted information
+          </button>
+        )}
+        {editable && (
+          <button type="button" className="btn btn-secondary" onClick={() => setEditable(false)}>
+            Done editing
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => {
+            // Hand the edited metadata (+ headings as syllabus material) to
+            // the standard AI structuring flow, preserving the URL/provider.
+            const syllabusMaterial = metadata.headings.length > 0
+              ? `${editedTitle}\n\n${editedDescription}\n\nSections:\n${metadata.headings.map((h) => `- ${h}`).join('\n')}`
+              : `${editedTitle}\n\n${editedDescription}`;
+            onUrlSaved(metadata.url);
+            setPasteText(syllabusMaterial);
+            onPasteContinue(syllabusMaterial);
+          }}
+        >
+          Structure with AI from this content →
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => onUrlSaved(metadata.url)}>
+          Save link & enter manually →
+        </button>
+      </div>
     </div>
   );
 }
