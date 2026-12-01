@@ -21,13 +21,23 @@ import {
 /** Keep the model identifier in this one configuration location. */
 export const AI_MODEL_ID = 'gemini-3.8-flash';
 
-/** Hard input/output caps so a runaway request cannot flood the provider. */
-export const AI_MAX_INPUT_CHARS = 24_000;
+/** Hard input/output caps so a runaway request cannot flood the provider.
+ *
+ *  - AI_MAX_INPUT_CHARS: overall guard on accepted source text (250,000).
+ *  - AI_MAX_CHARS_PER_REQUEST: hard cap per model request (12,000) — the
+ *    splitter guarantees no emitted section exceeds this.
+ *  - AI_MAX_SECTION_REQUESTS: max model requests per extraction (6), so the
+ *    maximum source text actually submitted is 72,000 characters. Anything
+ *    beyond that is explicitly omitted and reported (partial_coverage).
+ */
+export const AI_MAX_INPUT_CHARS = 250_000;
 export const AI_MAX_OUTPUT_TOKENS = 4_096;
 /** Maximum characters sent per model request (bounded sections). */
 export const AI_MAX_CHARS_PER_REQUEST = 12_000;
 /** Hard cap on the number of model requests a single extraction may make. */
 export const AI_MAX_SECTION_REQUESTS = 6;
+/** Maximum source text actually submitted to the model (6 x 12,000). */
+export const AI_MAX_PROCESSED_CHARS = AI_MAX_CHARS_PER_REQUEST * AI_MAX_SECTION_REQUESTS;
 
 // Typed taxonomy and retry live in aiErrors.ts; re-exported for callers.
 export { AiError, CATEGORY_MESSAGES } from './aiErrors';
@@ -135,7 +145,10 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
     throw new AiError('AI_SERVER_ERROR', 'There is no text to structure.');
   }
   if (text.length > AI_MAX_INPUT_CHARS) {
-    throw new AiError('INPUT_TOO_LARGE', CATEGORY_MESSAGES.INPUT_TOO_LARGE);
+    throw new AiError(
+      'INPUT_TOO_LARGE',
+      `${CATEGORY_MESSAGES.INPUT_TOO_LARGE} (${text.length.toLocaleString()} characters; the limit is ${AI_MAX_INPUT_CHARS.toLocaleString()}.)`,
+    );
   }
 
   const availability = checkAiAvailability();
@@ -414,6 +427,13 @@ function splitOversizedParagraph(paragraph: string, maxChars: number): string[] 
   return parts;
 }
 
+/**
+ * Fixed per-section instruction boilerplate (~180 chars). This is NOT source
+ * text: the 12,000-character cap (AI_MAX_CHARS_PER_REQUEST) applies to the
+ * source-text section alone, so each model request carries at most
+ * ~12,180 characters of user content including boilerplate — within the
+ * documented limit with ample headroom.
+ */
 function SECTION_PROMPT_PREFIX(index: number, total: number): string {
   return `This is section ${index + 1} of ${total} of a longer course document. Extract the course structure from this section. Return JSON for the fields you can support from this text; use null for the rest.`;
 }

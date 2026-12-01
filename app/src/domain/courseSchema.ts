@@ -32,12 +32,15 @@ const isoDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD');
 
+// localId is assigned by the service (normaliseFromAi / editor) — the raw
+// model output has no ids, so the schema treats it as optional. Save-time
+// completeness is enforced separately (draftReadyToConfirm / saveCourse).
 export const taskDraftSchema = z.object({
-  localId: z.string().min(1),
+  localId: z.string().min(1).optional(),
   // Empty titles are tolerated while editing; draftReadyToConfirm and
   // saveCourse enforce completeness at save time.
   title: z.string().trim().max(200),
-  sortOrder: z.number().int().min(0),
+  sortOrder: z.number().int().min(0).optional(),
   estimatedMinutes: provenanced(z.number().int().min(0).max(60 * 200)),
   dueDate: provenanced(isoDate),
   sourcePage: z.number().int().min(1).nullable(),
@@ -46,10 +49,11 @@ export const taskDraftSchema = z.object({
 export type TaskDraft = z.infer<typeof taskDraftSchema>;
 
 export const moduleDraftSchema = z.object({
-  localId: z.string().min(1),
+  localId: z.string().min(1).optional(),
   title: z.string().trim().max(200),
   description: provenanced(z.string().max(2000)),
-  sortOrder: z.number().int().min(0),
+  // Assigned by the service/editor; raw model output has no ordering fields.
+  sortOrder: z.number().int().min(0).optional(),
   estimatedMinutes: provenanced(z.number().int().min(0).max(60 * 500)),
   tasks: z.array(taskDraftSchema).default([]),
 });

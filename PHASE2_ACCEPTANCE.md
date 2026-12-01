@@ -84,9 +84,15 @@ PDF extraction:
   are reported as such — the app never claims to have read them.
 
 AI section processing (when a live run is authorised):
-- Hard limit: **every** model request contains at most 12,000 characters —
-  including the final one. Overflow beyond the 6-request budget is omitted,
-  never merged into an oversized request.
+- Global input guard: source text up to **250,000 characters** is accepted
+  for AI structuring; anything larger is rejected before any request.
+- Hard limit: **every** model request contains at most 12,000 characters of
+  source text — including the final one. Overflow beyond the 6-request
+  budget is omitted, never merged into an oversized request.
+- Maximum model requests per extraction: **6** — so at most
+  **72,000 characters** of source text are submitted (6 × 12,000).
+  The fixed per-section instruction boilerplate (~180 chars) is not source
+  text and is additional.
 - Splits at paragraph boundaries; oversized paragraphs split at sentence
   boundaries; a single sentence longer than the cap is hard-cut.
 - If the text exceeds 6 sections, the saved draft carries an explicit
@@ -95,6 +101,10 @@ AI section processing (when a live run is authorised):
   missing-field entry — partial coverage is visible, never silent.
 - Every merged section result passes full schema validation; module/task
   local ids are namespaced per section so duplicates are impossible.
+- The ENEB 194-page document (≈200k extracted characters) is **accepted**
+  by the service and processed partially: 6 capped requests (~72k chars,
+  ~36%), the remainder omitted and reported. Full-document structuring is
+  not claimed.
 
 Worked example: a 194-page textbook PDF (~188k extracted chars) needs 16
 12k-char sections; only 6 are submitted (72k chars, ~38%), the remainder is

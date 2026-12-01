@@ -1,0 +1,258 @@
+/**
+ * Service-level tests for extractCourseDraft() with a fully mocked model.
+ * No Gemini quota is consumed — the firebase/ai module is stubbed before
+ * the service imports it dynamically.
+ *
+ * Verifies: request counts per input size, per-section character caps,
+ * partial-coverage warnings, the global input guard, and the accounting
+ * invariant processed + omitted = original.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The service reads the Firebase app + App Check state via getFirebaseServices.
+// Stub the availability path by stubbing firebase/ai AND firebase/app-check.
+
+type CapturedRequest = { text: string; config?: Record<string, unknown> };
+
+const capturedRequests: CapturedRequest[] = [];
+let modelResponseFactory: (sectionText: string, index: number) => unknown;
+
+// Deterministic mock: one module per section, named after the section index.
+function defaultResponseFactory(sectionText: string, index: number) {
+  return {
+    schemaVersion: 1,
+    title:
+      index === 0
+        ? { value: `Course from ${sectionText.length} chars`, provenance: 'ai_proposed' }
+        : { value: null, provenance: 'unknown' },
+    provider: { value: null, provenance: 'unknown' },
+    description: { value: null, provenance: 'unknown' },
+    language: { value: null, provenance: 'unknown' },
+    format: { value: null, provenance: 'unknown' },
+    prerequisites: { value: null, provenance: 'unknown' },
+    targetCompletionDate: { value: null, provenance: 'unknown' },
+    startDate: { value: null, provenance: 'unknown' },
+    endDate: { value: null, provenance: 'unknown' },
+    assessmentDeadline: { value: null, provenance: 'unknown' },
+    estimatedTotalMinutes: { value: null, provenance: 'unknown' },
+    weeklyWorkloadMinutes: { value: null, provenance: 'unknown' },
+    sourceType: 'ai_proposed',
+    sourceUrl: null,
+    sourceDocumentName: null,
+    importNote: null,
+    modules: [
+      {
+        localId: `mock-mod-${index}`,
+        title: `Section ${index + 1} module`,
+        description: { value: null, provenance: 'unknown' },
+        estimatedMinutes: { value: 60, provenance: 'ai_proposed' },
+        tasks: [
+          {
+            localId: `mock-task-${index}`,
+            title: `Task from section ${index + 1}`,
+            sortOrder: 0,
+            estimatedMinutes: { value: 30, provenance: 'ai_proposed' },
+            dueDate: { value: null, provenance: 'unknown' },
+            sourcePage: null,
+            completedMinutes: 0,
+          },
+        ],
+      },
+    ],
+    missingFields: [],
+    assumptions: [],
+    schemaVersion: 1,
+  };
+}
+
+vi.mock('firebase/ai', () => ({
+  getAI: () => ({}),
+  getGenerativeModel: () => ({
+    generateContent: async (request: {
+      contents: { parts: { text: string }[] }[];
+      generationConfig?: Record<string, unknown>;
+    }) => {
+      const text = request.contents[0].parts[0].text;
+      // Extract the source section from the prefixed prompt (section > 1
+      // carries a SECTION_PROMPT_PREFIX before the text; section 1 is bare).
+      const marker = 'use null for the rest.\n\n';
+      const sectionText = text.includes(marker)
+        ? text.slice(text.indexOf(marker) + marker.length)
+        : text;
+      capturedRequests.push({ text: sectionText, config: request.generationConfig });
+      const index = capturedRequests.length - 1;
+      const response = modelResponseFactory(sectionText, index);
+      return { response: { candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }] } };
+    },
+  }),
+}));
+
+vi.mock('firebase/app-check', () => ({
+  initializeAppCheck: vi.fn(),
+  CustomProvider: class {},
+  ReCaptchaEnterpriseProvider: class {},
+}));
+
+vi.mock('../src/lib/firebase', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/firebase')>();
+  return {
+    ...actual,
+    getFirebaseServices: () => ({
+      app: {} as never,
+      auth: {} as never,
+      db: {} as never,
+      appCheckEnabled: true,
+    }),
+  };
+});
+
+import {
+  AI_MAX_INPUT_CHARS,
+  AI_MAX_PROCESSED_CHARS,
+  AI_MAX_CHARS_PER_REQUEST,
+  AI_MAX_SECTION_REQUESTS,
+  extractCourseDraft,
+} from '../src/services/courseExtractionService';
+
+function paragraphText(paragraphs: number, size: number): string {
+  return Array.from({ length: paragraphs }, (_, i) => `x`.repeat(size) + ` para ${i}`).join('\n\n');
+}
+
+/** Pad with trailing filler so the total length matches exactly. */
+function exactLength(target: number): string {
+  const base = paragraphText(Math.ceil(target / 8_000), 8_000);
+  return base.slice(0, target).padEnd(target, 'y');
+}
+
+beforeEach(() => {
+  capturedRequests.length = 0;
+  modelResponseFactory = defaultResponseFactory;
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('extractCourseDraft — service-level request behaviour (mocked model)', () => {
+  it('PMM030-scale input (~15,133 chars) produces exactly two model calls', async () => {
+    // Two sections under the 12k cap totalling exactly 15,133 chars
+    const text = exactLength(15_133);
+    expect(text.length).toBe(15_133);
+
+    const draft = await extractCourseDraft({ text, userConsent: true });
+    expect(capturedRequests).toHaveLength(2);
+    expect(draft.title.value).toContain('Course from');
+    // Not truncated: 2 sections fit the 6-request budget
+    expect(draft.assumptions.join(' ')).not.toContain('were structured');
+    expect(draft.missingFields).not.toContain('partial_coverage');
+  });
+
+  it('ENEB-scale input (~199,799 chars) reaches the splitter and produces at most six model calls', async () => {
+    const text = paragraphText(1_400, 142); // ~199,700 chars of small paragraphs
+    const draft = await extractCourseDraft({ text, userConsent: true });
+    expect(capturedRequests.length).toBeLessThanOrEqual(AI_MAX_SECTION_REQUESTS);
+    expect(capturedRequests.length).toBe(AI_MAX_SECTION_REQUESTS); // far exceeds budget
+    // Partial coverage is explicit
+    expect(draft.missingFields).toContain('partial_coverage');
+    expect(draft.assumptions.join(' ')).toContain('were structured');
+  });
+
+  it('the model receives only permitted sections, each at most 12,000 characters', async () => {
+    const text = paragraphText(50, 3_000); // ~152k chars
+    await extractCourseDraft({ text, userConsent: true });
+    expect(capturedRequests.length).toBe(AI_MAX_SECTION_REQUESTS);
+    for (const request of capturedRequests) {
+      expect(request.text.length).toBeLessThanOrEqual(AI_MAX_CHARS_PER_REQUEST);
+    }
+    // The submitted sections cannot cover the whole input — omitted is real
+    const submitted = capturedRequests.reduce((sum, r) => sum + r.text.length, 0);
+    expect(submitted).toBeLessThan(text.length);
+  });
+
+  it('the model request carries generationConfig with the response schema', async () => {
+    await extractCourseDraft({ text: 'Course title: Test. Module 1: Intro.', userConsent: true });
+    expect(capturedRequests).toHaveLength(1);
+    expect(capturedRequests[0].config).toBeDefined();
+    expect(capturedRequests[0].config?.responseMimeType).toBe('application/json');
+  });
+
+  it('inputs above the new global maximum are rejected before any model request', async () => {
+    const tooLarge = 'a'.repeat(AI_MAX_INPUT_CHARS + 1);
+    await expect(
+      extractCourseDraft({ text: tooLarge, userConsent: true }),
+    ).rejects.toSatisfy((e: unknown) => {
+      expect((e as { category?: string }).category).toBe('INPUT_TOO_LARGE');
+      expect((e as Error).message).toContain('250,000');
+      return true;
+    });
+    expect(capturedRequests).toHaveLength(0);
+  });
+
+  it('documented caps hold: 250k global, 12k per request, 6 requests, 72k processed max', () => {
+    expect(AI_MAX_INPUT_CHARS).toBe(250_000);
+    expect(AI_MAX_CHARS_PER_REQUEST).toBe(12_000);
+    expect(AI_MAX_SECTION_REQUESTS).toBe(6);
+    expect(AI_MAX_PROCESSED_CHARS).toBe(72_000);
+  });
+});
+
+describe('extractCourseDraft — accounting invariant', () => {
+  it('short input: fully processed, nothing omitted', async () => {
+    const draft = await extractCourseDraft({
+      text: 'Course title: Short course. Module 1: Intro.',
+      userConsent: true,
+    });
+    expect(capturedRequests).toHaveLength(1);
+    expect(draft.missingFields).not.toContain('partial_coverage');
+  });
+
+  it('two-section input without truncation: no partial-coverage marker', async () => {
+    const text = paragraphText(2, 5_000); // ~10k chars → 1 section? No: 2 paragraphs of 5k → 1 section of 10k... force 2:
+    const twoSections = paragraphText(4, 3_200); // ~12.9k → 2 sections
+    const draft = await extractCourseDraft({ text: twoSections, userConsent: true });
+    expect(capturedRequests.length).toBe(2);
+    expect(draft.missingFields).not.toContain('partial_coverage');
+    void text;
+  });
+
+  it('input exceeding the six-section budget: partial_coverage with accurate proportion', async () => {
+    const text = paragraphText(40, 4_000); // ~161k chars → needs 14 sections
+    const draft = await extractCourseDraft({ text, userConsent: true });
+    expect(capturedRequests.length).toBe(6);
+    expect(draft.missingFields).toContain('partial_coverage');
+    const assumption = draft.assumptions.join(' ');
+    expect(assumption).toMatch(/\d{1,3}%/);
+    // The proportion must reflect the submitted vs original sizes
+    const submitted = capturedRequests.reduce((sum, r) => sum + r.text.length, 0);
+    const expectedPct = Math.round((submitted / text.length) * 100);
+    expect(assumption).toContain(`${expectedPct}%`);
+  });
+
+  it('paragraph separators across section boundaries: no content duplication', async () => {
+    // 6 x 6,008-char paragraphs: each packs alone (2 would exceed 12k),
+    // so 6 sections — one paragraph each, no duplication across boundaries
+    const text = paragraphText(6, 6_000);
+    const draft = await extractCourseDraft({ text, userConsent: true });
+    expect(capturedRequests.length).toBe(6);
+    const seen = new Set<string>();
+    for (const request of capturedRequests) {
+      for (const para of request.text.split('\n\n')) {
+        expect(seen.has(para)).toBe(false);
+        seen.add(para);
+      }
+    }
+    expect(draft.modules.length).toBe(6); // one per section, no dupes
+  });
+
+  it('oversized paragraphs and hard-cut sentences are handled within the cap', async () => {
+    // One 20k single paragraph (no sentence boundaries) → hard-cut into 2
+    const text = 'z'.repeat(20_000);
+    const draft = await extractCourseDraft({ text, userConsent: true });
+    expect(capturedRequests.length).toBe(2);
+    for (const request of capturedRequests) {
+      expect(request.text.length).toBeLessThanOrEqual(AI_MAX_CHARS_PER_REQUEST);
+    }
+    // Fully processed (2 sections within budget)
+    expect(draft.missingFields).not.toContain('partial_coverage');
+  });
+});

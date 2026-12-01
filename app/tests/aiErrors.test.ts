@@ -42,7 +42,8 @@ describe('extractCourseDraft — pre-flight guards (no AI involved)', () => {
     await expect(extractCourseDraft({ text: tooLong, userConsent: true })).rejects.toSatisfy(
       (e: unknown) => {
         expect((e as AiError).category).toBe('INPUT_TOO_LARGE');
-        expect((e as AiError).message).toBe(CATEGORY_MESSAGES.INPUT_TOO_LARGE);
+        expect((e as AiError).message).toContain(CATEGORY_MESSAGES.INPUT_TOO_LARGE.slice(0, 30));
+        expect((e as AiError).message).toContain('250,000');
         return true;
       },
     );

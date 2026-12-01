@@ -59,7 +59,7 @@ describe('splitIntoSections — bounded section processing', () => {
   });
 
   it('the global input cap is a hard error before any splitting (tested in service guards)', () => {
-    expect(AI_MAX_INPUT_CHARS).toBe(24_000);
+    expect(AI_MAX_INPUT_CHARS).toBe(250_000);
     expect(AI_MAX_CHARS_PER_REQUEST).toBe(12_000);
     expect(AI_MAX_SECTION_REQUESTS).toBe(6);
   });
