@@ -40,6 +40,10 @@ import {
   extractPageContent,
   type ExtractedPageContent,
 } from '../../app/src/domain/coursePageExtraction';
+import {
+  adapterFor,
+  type UnifiedCourseMetadata,
+} from '../../app/src/domain/providerConnectors';
 
 // ---------------------------------------------------------------- constants
 
@@ -576,6 +580,50 @@ function checkRateLimit(uid: string): boolean {
   return true;
 }
 
+
+// ---------------------------------------------------------------- adapters
+
+/** Convert UnifiedCourseMetadata into a ReaderResponse for the frontend. */
+function unifiedToResponse(
+  meta: UnifiedCourseMetadata,
+): ReaderResponse {
+  const syllabusFound =
+    meta.moduleTitles.length + meta.lessonTitles.length + meta.learningObjectives.length > 0;
+
+  const message = syllabusFound
+    ? 'Course page retrieved. Course information is ready for review.'
+    : 'Course information was retrieved, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.';
+
+  return {
+    ok: true,
+    outcome: syllabusFound ? 'success' : 'no_syllabus',
+    message,
+    url: meta.sourceUrl,
+    content: {
+      title: meta.title,
+      description: meta.description,
+      provider: meta.sourceProvider ?? meta.institution,
+      hasStructuredData: meta.retrievalMethod === 'official_api',
+      headings: [...meta.moduleTitles, ...meta.lessonTitles, ...meta.learningObjectives],
+      syllabusFound,
+      url: meta.sourceUrl,
+      language: meta.language,
+    },
+  };
+}
+
+/** Resolve a Microsoft Learn slug to its catalog uid, then fetch via the API. */
+async function fetchMicrosoftLearnBySlug(slug: string): Promise<UnifiedCourseMetadata> {
+  const { resolveMicrosoftLearnUid, PROVIDER_ADAPTERS } =
+    await import('../../app/src/domain/providerConnectors');
+  const adapter = PROVIDER_ADAPTERS.find((a) => a.id === 'microsoft_learn');
+  if (!adapter?.fetchViaApi) throw new Error('Microsoft Learn adapter unavailable');
+
+  const uid = await resolveMicrosoftLearnUid(slug);
+  if (!uid) throw new Error('No matching Microsoft Learn content found for that link.');
+  return adapter.fetchViaApi(uid);
+}
+
 // ---------------------------------------------------------------- handler
 
 const json = (body: ReaderResponse, status = 200) =>
@@ -631,7 +679,29 @@ export default async function handler(request: Request): Promise<Response> {
     });
   }
 
-  // 5. Cache lookup by normalised URL.
+  // 5. Official-API adapters run before page reading: authorised retrieval
+  // beats scraping whenever the provider offers a verified public API.
+  const adapter = adapterFor(url.hostname);
+  if (adapter.fetchViaApi) {
+    const courseId = adapter.parseCourseId(url);
+    try {
+      // For Microsoft Learn the URL slug is not the catalog uid; resolve it.
+      const apiMeta =
+        adapter.id === 'microsoft_learn'
+          ? await fetchMicrosoftLearnBySlug(courseId ?? '')
+          : await adapter.fetchViaApi(courseId ?? '');
+      return json(unifiedToResponse(apiMeta));
+    } catch (apiError) {
+      // API failure falls through to page reading (a permitted method for
+      // this provider) rather than dead-ending.
+      console.error(
+        '[read-course-page] API adapter failed:',
+        apiError instanceof Error ? apiError.message : apiError,
+      );
+    }
+  }
+
+  // 5b. Cache lookup by normalised URL.
   const key = cacheKey(url.toString());
   const cached = getCached(key);
   if (cached) {
