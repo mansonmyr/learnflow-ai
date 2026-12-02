@@ -152,8 +152,26 @@ export type NoiseKind = 'white' | 'pink' | 'brown' | 'ambient';
 export interface MinimalAudioContext {
   sampleRate: number;
   state: string;
+  currentTime: number;
+  destination: unknown;
   resume(): Promise<void>;
   close(): Promise<void>;
+  createGain(): {
+    gain: {
+      value: number;
+      setValueAtTime(v: number, t: number): void;
+      linearRampToValueAtTime(v: number, t: number): void;
+      exponentialRampToValueAtTime(v: number, t: number): void;
+    };
+    connect(n: unknown): void;
+  };
+  createOscillator(): {
+    type: string;
+    frequency: { value: number };
+    connect(n: unknown): void;
+    start(when?: number): void;
+    stop(when?: number): void;
+  };
 }
 
 export interface AudioHandle {
@@ -298,7 +316,38 @@ export function startAudio(kind: NoiseKind, volume: number, Ctor?: AudioCtor): A
  * two sine partials with a slight detune and exponential decay produce a
  * bell-like timbre. Uses its own short-lived AudioContext.
  */
-export function playChime(volume = 0.5, Ctor?: AudioCtor): Promise<void> {
+export function playChime(
+  volume = 0.5,
+  Ctor?: AudioCtor,
+  sharedContext?: MinimalAudioContext,
+): Promise<void> {
+  // Shared-context path: route through the BGM context so the chime is
+  // guaranteed audible alongside the soundscape on every browser.
+  if (sharedContext) {
+    const now = sharedContext.currentTime;
+    const strikeShared = (freq: number, startOffset: number, gainValue: number) => {
+      const g = sharedContext.createGain();
+      g.gain.setValueAtTime(0.0001, now + startOffset);
+      g.gain.linearRampToValueAtTime(gainValue * Math.max(0, Math.min(1, volume)) * 2.5, now + startOffset + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + 1.8);
+      g.connect(sharedContext.destination);
+      for (const [mult, amp] of [[1, 1], [2.02, 0.4], [2.7, 0.25]] as const) {
+        const osc = sharedContext.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = freq * mult;
+        const pg = sharedContext.createGain();
+        pg.gain.value = amp;
+        osc.connect(pg);
+        pg.connect(g);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + 1.9);
+      }
+    };
+    strikeShared(659.25, 0, 0.4);   // E5
+    strikeShared(523.25, 0.35, 0.45); // C5
+    return new Promise((resolve) => setTimeout(resolve, 2300));
+  }
+
   const AC: AudioCtor =
     Ctor ??
     (globalThis as unknown as { AudioContext?: AudioCtor }).AudioContext ??
@@ -306,15 +355,14 @@ export function playChime(volume = 0.5, Ctor?: AudioCtor): Promise<void> {
   if (!AC) return Promise.resolve();
   const ac = new AC();
   const now = ac.currentTime;
+  void ac.resume?.();
 
   const strike = (freq: number, startOffset: number, gainValue: number) => {
     const g = ac.createGain();
     g.gain.setValueAtTime(0.0001, now + startOffset);
-    // bell strike: fast attack, long exponential ring-out
-    g.gain.linearRampToValueAtTime(gainValue * Math.max(0, Math.min(1, volume)) * 2, now + startOffset + 0.01);
+    g.gain.linearRampToValueAtTime(gainValue * Math.max(0, Math.min(1, volume)) * 3.2, now + startOffset + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + 1.8);
     g.connect(ac.destination);
-    // fundamental + detuned partial + 2.7x partial (bell inharmonicity)
     for (const [mult, amp] of [[1, 1], [2.02, 0.4], [2.7, 0.25]] as const) {
       const osc = ac.createOscillator();
       osc.type = 'sine';
@@ -328,7 +376,6 @@ export function playChime(volume = 0.5, Ctor?: AudioCtor): Promise<void> {
     }
   };
 
-  // Two-note chime: E5 then C5 — "time's up" contour
   strike(659.25, 0, 0.35);   // E5
   strike(523.25, 0.35, 0.4); // C5
 

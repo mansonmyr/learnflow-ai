@@ -44,10 +44,52 @@ export function soundscapeCategories(): string[] {
 export interface MinimalAudioContext {
   sampleRate: number;
   state: string;
+  currentTime: number;
+  destination: unknown;
   resume(): Promise<void>;
   close(): Promise<void>;
-  destination: unknown;
-  currentTime: number;
+  createGain(): {
+    gain: {
+      value: number;
+      setValueAtTime(v: number, t: number): void;
+      linearRampToValueAtTime(v: number, t: number): void;
+      exponentialRampToValueAtTime(v: number, t: number): void;
+      cancelScheduledValues(t: number): void;
+    };
+    connect(n: unknown): void;
+    disconnect(): void;
+  };
+  createBuffer(ch: number, len: number, sr: number): { getChannelData(c: number): Float32Array };
+  createBufferSource(): {
+    buffer: unknown;
+    loop: boolean;
+    connect(n: unknown): void;
+    start(when?: number): void;
+    stop(when?: number): void;
+  };
+  createBiquadFilter(): {
+    type: string;
+    frequency: {
+      value: number;
+      setValueAtTime(v: number, t: number): void;
+      linearRampToValueAtTime(v: number, t: number): void;
+      exponentialRampToValueAtTime(v: number, t: number): void;
+    };
+    Q: { value: number };
+    connect(n: unknown): void;
+  };
+  createOscillator(): {
+    type: string;
+    frequency: {
+      value: number;
+      setValueAtTime(v: number, t: number): void;
+      linearRampToValueAtTime(v: number, t: number): void;
+      exponentialRampToValueAtTime(v: number, t: number): void;
+    };
+    connect(n: unknown): void;
+    start(when?: number): void;
+    stop(when?: number): void;
+  };
 }
 
 interface ScopedNodes {
@@ -98,6 +140,9 @@ export interface SoundscapeHandle {
   ctx: MinimalAudioContext;
   stop: () => Promise<void>;
   setVolume: (v: number) => void;
+  /** Chime with priority: dips the BGM gain, rings a two-note bell in the
+   *  SAME context (guaranteed audible), then restores the BGM. */
+  chimeBell: () => Promise<void>;
 }
 
 type AudioCtor = new () => ScopedNodes['ctx'];
@@ -509,9 +554,46 @@ export function startSoundscape(
       loopNoise('white', 8000, 'bandpass', 0.5);
   }
 
+  
+  /** Priority chime: dip BGM, ring two-note bell in this context, restore. */
+  const chimeBell = async (): Promise<void> => {
+    const dipMs = 1400; // bell rings ~2.2s; BGM dipped during the ring
+    try {
+      master.gain.cancelScheduledValues(ac.currentTime);
+      master.gain.setValueAtTime(master.gain.value, ac.currentTime);
+      master.gain.linearRampToValueAtTime(0.06, ac.currentTime + 0.08); // duck
+      const bellG = ac.createGain();
+      bellG.gain.setValueAtTime(0.0001, ac.currentTime);
+      const ring = (freq: number, offset: number, amp: number) => {
+        bellG.gain.setValueAtTime(0.0001, ac.currentTime + offset);
+        bellG.gain.linearRampToValueAtTime(amp, ac.currentTime + offset + 0.01);
+        bellG.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + offset + 1.4);
+        for (const [mult, a] of [[1, 1], [2.02, 0.35], [2.7, 0.2]] as const) {
+          const osc = ac.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.value = freq * mult;
+          const pg = ac.createGain();
+          pg.gain.value = a;
+          osc.connect(pg);
+          pg.connect(bellG);
+          osc.start(ac.currentTime + offset);
+          osc.stop(ac.currentTime + offset + 1.5);
+        }
+      };
+      bellG.connect(master);
+      ring(659.25, 0, 0.5);    // E5
+      ring(523.25, 0.35, 0.55); // C5
+      await new Promise((r) => setTimeout(r, dipMs));
+      master.gain.linearRampToValueAtTime(volume, ac.currentTime + 0.3); // restore
+    } catch {
+      // never break playback
+    }
+  };
+
   let stopped = false;
   return {
     ctx: ac as unknown as MinimalAudioContext,
+    chimeBell,
     async stop() {
       if (stopped) return;
       stopped = true;

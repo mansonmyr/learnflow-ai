@@ -306,7 +306,12 @@ export default function FocusPage() {
     (async () => {
       const now = Date.now();
       if (state.kind === 'focus') {
-        void playChime(volume); // focus → break transition chime
+        if (soundOn && audioRef.current) {
+          // Priority chime: BGM dips, bell rings in the same context, BGM resumes.
+          void audioRef.current.chimeBell();
+        } else {
+          void playChime(volume);
+        }
         await recordSession(state, 'completed', Math.round(state.plannedMs / 60_000));
         const next = nextSegment(state, longBreakMin);
         const plannedMs =
@@ -323,7 +328,12 @@ export default function FocusPage() {
           completedFocusCycles: next.completedFocusCycles,
         }, now));
       } else {
-        void playChime(volume); // break → focus transition chime
+        if (soundOn && audioRef.current) {
+          // Priority chime: BGM dips, bell rings in the same context, BGM resumes.
+          void audioRef.current.chimeBell();
+        } else {
+          void playChime(volume);
+        }
         setCompletionNotice('Break finished — start another focus session when ready.');
         persist(null);
       }
@@ -550,8 +560,18 @@ export default function FocusPage() {
               <span className="muted"> — {soundscapeById(soundscapeId)?.description}</span>
             </p>
             <div className="wizard-inline-actions focus-sound-controls">
-              <button type="button" className="btn btn-secondary" onClick={() => void toggleSound()}>
-                {soundOn ? 'Pause sound' : 'Play sound'}
+              <button
+                type="button"
+                className="btn btn-secondary focus-sound-play"
+                onClick={() => void toggleSound()}
+                aria-label={soundOn ? 'Pause background sound' : 'Play background sound'}
+                title={soundOn ? 'Pause background sound' : 'Play background sound'}
+              >
+                {soundOn ? (
+                  <svg viewBox="0 0 24 24" className="focus-sound-play-icon" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z" fill="currentColor" /></svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" className="focus-sound-play-icon" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg>
+                )}
               </button>
               <button type="button" className="btn btn-ghost" onClick={() => setMuted((m) => !m)}>
                 {muted ? 'Unmute' : 'Mute'}
