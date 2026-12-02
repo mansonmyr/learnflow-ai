@@ -92,8 +92,6 @@ export function PlannerWizard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  if (!open) return null;
-
   const courses = useMemo(() => {
     const map = new Map<string, { courseId: string; title: string; tasks: PlannerTask[] }>();
     for (const t of activeTasks) {
@@ -173,6 +171,8 @@ export function PlannerWizard({
   };
 
   void existingBlocks; // scheduler preserves protected blocks (noted in review)
+  if (!open) return null;
+
   const sortedWindows = [...windows].sort(
     (a, b) => a.weekday - b.weekday || a.localStart.localeCompare(b.localStart),
   );

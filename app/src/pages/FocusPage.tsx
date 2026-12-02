@@ -230,19 +230,26 @@ export default function FocusPage() {
     persist(isPaused(state) ? resumeSegment(state, now) : pauseSegment(state, now));
   };
 
-  const handleEnd = async () => {
+  const handleEnd = () => {
     if (!state) return;
     const now = Date.now();
     if (state.kind === 'focus') {
       const focused = Math.round(Math.max(0, state.plannedMs - remainingMs(state, now)) / 60_000);
-      await recordSession(state, 'abandoned', focused);
-      setCompletionNotice(
+      // Stop the timer FIRST (optimistic) — never leave the learner waiting
+      // on a slow Firestore round-trip. The record write continues in the
+      // background; if it fails, surface a non-blocking warning.
+      const notice =
         focused > 0
           ? `Session ended early — ${focused} focused minute(s) recorded.`
-          : 'Session ended before any focus time was recorded.',
-      );
+          : 'Session ended before any focus time was recorded.';
+      persist(null);
+      setCompletionNotice(notice);
+      void recordSession(state, 'abandoned', focused).then(() => {
+        setError(null);
+      }).catch(() => setError('The session record could not be saved yet — it will not appear in history.'));
+    } else {
+      persist(null);
     }
-    persist(null);
   };
 
   const handleSkipBreak = () => {
