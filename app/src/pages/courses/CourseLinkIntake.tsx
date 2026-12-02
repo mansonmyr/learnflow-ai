@@ -38,8 +38,9 @@ export function CourseLinkIntake() {
     const trimmed = urlInput.trim();
     if (trimmed.length === 0 || busy) return;
 
-    // GitHub links route to the dedicated importer.
+    // GitHub links route to the dedicated importer with the URL pre-filled.
     if (isGitHubRepoUrl(trimmed)) {
+      sessionStorage.setItem('learnflow-intake-github-prefill', trimmed);
       navigate('/courses/new?method=github');
       return;
     }

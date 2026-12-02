@@ -116,6 +116,102 @@ function extractPageContent(html) {
   };
 }
 
+// netlify/functions-src/githubCourseAdapter.ts
+async function fetchRepoInfo(owner, repo, fetchFn = fetch) {
+  const data = await fetchViaGitHubRest(
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    fetchFn
+  );
+  return {
+    name: data.name ?? null,
+    description: data.description ?? null,
+    defaultBranch: data.default_branch || "main",
+    license: data.license?.spdx_id ?? null
+  };
+}
+async function fetchRepoReadme(owner, repo, fetchFn = fetch) {
+  return fetchViaGitHubRestRaw(
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/readme`,
+    fetchFn
+  );
+}
+async function fetchGitHubCourseMetadata(repoUrl, owner, repo, fetchFn = fetch) {
+  const meta = emptyUnifiedMetadata(`https://github.com/${owner}/${repo}`);
+  const info = await fetchRepoInfo(owner, repo, fetchFn);
+  const readme = await fetchRepoReadme(owner, repo, fetchFn);
+  if (info.name) {
+    meta.title = { value: info.name.replace(/[-_]/g, " ").trim(), provenance: "confirmed_api" };
+  }
+  if (info.description) {
+    meta.description = { value: info.description.slice(0, 500), provenance: "confirmed_api" };
+  }
+  if (info.license && info.license !== "NOASSERTION") {
+  }
+  meta.modules = { value: extractReadmeModules(readme), provenance: readme ? "confirmed_api" : "unverified" };
+  meta.lessons = { value: extractReadmeLessons(readme), provenance: readme ? "confirmed_api" : "unverified" };
+  meta.retrievalMethod = "official_api";
+  meta.retrievalMechanism = "official_api";
+  meta.retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
+  meta.sourceProvider = "GitHub";
+  meta.permissions = {
+    officialApiAuthorisation: "granted",
+    metadataStorage: "unverified",
+    aiProcessing: "unverified",
+    distribution: "unverified"
+  };
+  meta.dataUsePermission = meta.modules.value.length > 0 ? "confirmed_api" : "unverified";
+  meta.aiProcessingPermitted = false;
+  return meta;
+}
+function extractReadmeModules(readme) {
+  const out = [];
+  for (const raw of readme.split(/\r?\n/)) {
+    const m = raw.match(/^##\s+(?!#+)(.{3,120})$/);
+    if (!m) continue;
+    const text = m[1].replace(/[#*`]/g, "").trim();
+    if (!text || /^what'?s new|installation|contributing|license|acknowledg|table of contents|visual preview|table of content/i.test(text)) continue;
+    if (/^[\u{1F000}-\u{1FAFF}\u{2190}-\u{27BF}\u{FE0F}\u{200D}]/u.test(text)) continue;
+    out.push(text);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+function extractReadmeLessons(readme) {
+  const out = [];
+  for (const raw of readme.split(/\r?\n/)) {
+    if (!/^\s*[-*+]\s+/.test(raw)) continue;
+    const text = raw.replace(/^\s*[-*+]\s+/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*`_]/g, "").trim();
+    if (text.length < 6 || text.length > 150) continue;
+    if (/^!?\[|shields\.io|badge/i.test(text)) continue;
+    if (/^[\u{1F000}-\u{1FAFF}\u{2190}-\u{27BF}\u{FE0F}\u{200D}]/u.test(text)) continue;
+    if (/\b(breakdown|update|new section)\b.*\b(august|july|june|202[0-9])\b/i.test(text)) continue;
+    out.push(text);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+async function ghRequest(path, accept, fetchFn) {
+  const response = await fetchFn(`https://api.github.com${path}`, {
+    headers: {
+      Accept: accept,
+      "User-Agent": "LearnFlowCourseReader/1.0"
+    },
+    signal: AbortSignal.timeout(1e4)
+  });
+  return response;
+}
+async function fetchViaGitHubRest(path, fetchFn = fetch) {
+  const res = await ghRequest(path, "application/vnd.github+json", fetchFn);
+  if (res.status === 404) throw new Error("GITHUB_NOT_FOUND");
+  if (!res.ok) throw new Error(`GITHUB_API_${res.status}`);
+  return await res.json();
+}
+async function fetchViaGitHubRestRaw(path, fetchFn = fetch) {
+  const res = await ghRequest(path, "application/vnd.github.raw", fetchFn);
+  if (!res.ok) throw new Error(`GITHUB_API_${res.status}`);
+  return res.text();
+}
+
 // netlify/functions-src/providerConnectors.ts
 function emptyUnifiedMetadata(url) {
   return {
@@ -421,6 +517,44 @@ var COURSERA_ADAPTER = {
   dataUseRestrictions: "Coursera Terms of Use (effective 1 January 2026) prohibit scraping and text/data mining without prior written consent. Catalog API metadata retrieval is available; downstream AI structuring is gated until the Developer Program Agreement is accepted by the product owner.",
   fetchViaApi: fetchCoursera
 };
+var GITHUB_ADAPTER = {
+  id: "github",
+  label: "GitHub",
+  domains: ["github.com"],
+  parseCourseId: (url) => {
+    const m = url.pathname.match(/^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/?$/);
+    return m ? `${m[1]}/${m[2]}` : null;
+  },
+  capabilities: {
+    // Public REST API (api.github.com) is the authorised route — no token
+    // needed for public repos. README/tree structure extraction only.
+    officialApi: "official_api_available",
+    publicPageReader: "page_reader_requires_review"
+  },
+  apiDocsUrl: "https://docs.github.com/rest",
+  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. LearnFlow reads the README and repo listing only \u2014 bounded, no recursive crawl.",
+  availableFields: ["name", "description", "default branch", "license", "README headings", "README list items"],
+  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). LearnFlow stores only the extracted outline and the repo URL.",
+  fetchViaApi: (url, courseId) => {
+    const [owner, repo] = courseId.split("/");
+    if (!owner || !repo) return Promise.reject(new Error("GITHUB_NOT_FOUND"));
+    return fetchGitHubCourseMetadata(url.toString(), owner, repo);
+  }
+};
+var FUTURELEARN_ADAPTER = {
+  id: "futurelearn",
+  label: "FutureLearn",
+  domains: ["futurelearn.com"],
+  parseCourseId: (url) => url.pathname.match(/^\/courses\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "approval_required",
+    publicPageReader: "manual_import_only"
+  },
+  apiDocsUrl: null,
+  apiRequirements: "FutureLearn does not publish a public catalogue API for third parties. Automated page retrieval is disabled pending explicit authorisation; learners retain link saving, paste and manual entry.",
+  availableFields: null,
+  dataUseRestrictions: "FutureLearn terms restrict automated access. Manual workflows remain fully available."
+};
 var UDEMY_ADAPTER = {
   id: "udemy",
   label: "Udemy",
@@ -445,7 +579,10 @@ var EDX_ADAPTER = {
   parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: "approval_required",
-    publicPageReader: "public_page_reader_allowed"
+    // Phase 5A: automated page retrieval is blocked pending explicit
+    // authorisation review. Learners retain link saving, paste and manual
+    // entry workflows.
+    publicPageReader: "page_reader_requires_review"
   },
   apiDocsUrl: "https://docs.edx.org/",
   apiRequirements: "edX catalogue/discovery APIs require partner credentials (HTTP 403 observed without them). Public page reading remains permitted.",
@@ -486,6 +623,8 @@ var GENERIC_ADAPTER = {
 var PROVIDER_ADAPTERS = [
   MICROSOFT_LEARN_ADAPTER,
   COURSERA_ADAPTER,
+  GITHUB_ADAPTER,
+  FUTURELEARN_ADAPTER,
   UDEMY_ADAPTER,
   EDX_ADAPTER,
   OPENEDX_ADAPTER
@@ -989,7 +1128,7 @@ var FETCH_USER_AGENT = "LearnFlowAI/1.0 (course page reader; +https://learnflow.
 var READER_CACHE_TTL_MS = 10 * 60 * 1e3;
 var RATE_LIMIT_PER_USER = 10;
 var RATE_LIMIT_WINDOW_MS = 60 * 60 * 1e3;
-var PROHIBITED_PROVIDERS = ["udemy.com"];
+var PROHIBITED_PROVIDERS = [];
 function providerPolicyFor(hostname) {
   const host = hostname.toLowerCase();
   return PROHIBITED_PROVIDERS.some((d) => host === d || host.endsWith(`.${d}`)) ? "prohibited" : "allowed";
@@ -1484,6 +1623,14 @@ async function handler(request) {
       ok: false,
       outcome: "robots_disallowed",
       message: "This site requests that automated readers stay out (robots.txt). Paste the course information instead."
+    });
+  }
+  const retrievalAdapter = adapterFor(url.hostname);
+  if (retrievalAdapter.id && retrievalAdapter.capabilities.publicPageReader !== "public_page_reader_allowed") {
+    return json({
+      ok: false,
+      outcome: "policy_restricted",
+      message: `${url.hostname.replace(/^www\./, "")} automated retrieval is not permitted yet (${retrievalAdapter.capabilities.publicPageReader}). Your link is saved \u2014 paste your own notes or an authorised outline, or enter the details manually.`
     });
   }
   const firecrawlResult = await extractWithFirecrawl(url.toString());

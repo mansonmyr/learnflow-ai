@@ -12,17 +12,523 @@ import {
 import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 
+// netlify/functions-src/githubCourseAdapter.ts
+async function fetchRepoInfo(owner, repo, fetchFn = fetch) {
+  const data = await fetchViaGitHubRest(
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    fetchFn
+  );
+  return {
+    name: data.name ?? null,
+    description: data.description ?? null,
+    defaultBranch: data.default_branch || "main",
+    license: data.license?.spdx_id ?? null
+  };
+}
+async function fetchRepoReadme(owner, repo, fetchFn = fetch) {
+  return fetchViaGitHubRestRaw(
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/readme`,
+    fetchFn
+  );
+}
+async function fetchGitHubCourseMetadata(repoUrl, owner, repo, fetchFn = fetch) {
+  const meta = emptyUnifiedMetadata(`https://github.com/${owner}/${repo}`);
+  const info = await fetchRepoInfo(owner, repo, fetchFn);
+  const readme = await fetchRepoReadme(owner, repo, fetchFn);
+  if (info.name) {
+    meta.title = { value: info.name.replace(/[-_]/g, " ").trim(), provenance: "confirmed_api" };
+  }
+  if (info.description) {
+    meta.description = { value: info.description.slice(0, 500), provenance: "confirmed_api" };
+  }
+  if (info.license && info.license !== "NOASSERTION") {
+  }
+  meta.modules = { value: extractReadmeModules(readme), provenance: readme ? "confirmed_api" : "unverified" };
+  meta.lessons = { value: extractReadmeLessons(readme), provenance: readme ? "confirmed_api" : "unverified" };
+  meta.retrievalMethod = "official_api";
+  meta.retrievalMechanism = "official_api";
+  meta.retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
+  meta.sourceProvider = "GitHub";
+  meta.permissions = {
+    officialApiAuthorisation: "granted",
+    metadataStorage: "unverified",
+    aiProcessing: "unverified",
+    distribution: "unverified"
+  };
+  meta.dataUsePermission = meta.modules.value.length > 0 ? "confirmed_api" : "unverified";
+  meta.aiProcessingPermitted = false;
+  return meta;
+}
+function extractReadmeModules(readme) {
+  const out = [];
+  for (const raw of readme.split(/\r?\n/)) {
+    const m = raw.match(/^##\s+(?!#+)(.{3,120})$/);
+    if (!m) continue;
+    const text = m[1].replace(/[#*`]/g, "").trim();
+    if (!text || /^what'?s new|installation|contributing|license|acknowledg|table of contents|visual preview|table of content/i.test(text)) continue;
+    if (/^[\u{1F000}-\u{1FAFF}\u{2190}-\u{27BF}\u{FE0F}\u{200D}]/u.test(text)) continue;
+    out.push(text);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+function extractReadmeLessons(readme) {
+  const out = [];
+  for (const raw of readme.split(/\r?\n/)) {
+    if (!/^\s*[-*+]\s+/.test(raw)) continue;
+    const text = raw.replace(/^\s*[-*+]\s+/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*`_]/g, "").trim();
+    if (text.length < 6 || text.length > 150) continue;
+    if (/^!?\[|shields\.io|badge/i.test(text)) continue;
+    if (/^[\u{1F000}-\u{1FAFF}\u{2190}-\u{27BF}\u{FE0F}\u{200D}]/u.test(text)) continue;
+    if (/\b(breakdown|update|new section)\b.*\b(august|july|june|202[0-9])\b/i.test(text)) continue;
+    out.push(text);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+async function ghRequest(path, accept, fetchFn) {
+  const response = await fetchFn(`https://api.github.com${path}`, {
+    headers: {
+      Accept: accept,
+      "User-Agent": "LearnFlowCourseReader/1.0"
+    },
+    signal: AbortSignal.timeout(1e4)
+  });
+  return response;
+}
+async function fetchViaGitHubRest(path, fetchFn = fetch) {
+  const res = await ghRequest(path, "application/vnd.github+json", fetchFn);
+  if (res.status === 404) throw new Error("GITHUB_NOT_FOUND");
+  if (!res.ok) throw new Error(`GITHUB_API_${res.status}`);
+  return await res.json();
+}
+async function fetchViaGitHubRestRaw(path, fetchFn = fetch) {
+  const res = await ghRequest(path, "application/vnd.github.raw", fetchFn);
+  if (!res.ok) throw new Error(`GITHUB_API_${res.status}`);
+  return res.text();
+}
+
 // netlify/functions-src/providerConnectors.ts
+function emptyUnifiedMetadata(url) {
+  return {
+    title: { value: null, provenance: "unverified" },
+    description: { value: null, provenance: "unverified" },
+    instructors: { value: [], provenance: "unverified" },
+    institution: { value: null, provenance: "unverified" },
+    language: { value: null, provenance: "unverified" },
+    durationMinutes: { value: null, provenance: "unverified" },
+    learningObjectives: { value: [], provenance: "unverified" },
+    modules: { value: [], provenance: "unverified" },
+    lessons: { value: [], provenance: "unverified" },
+    sourceUrl: url,
+    sourceProvider: null,
+    retrievalMethod: "none",
+    retrievalMechanism: "none",
+    retrievedAt: null,
+    aiProcessingPermitted: false,
+    dataUsePermission: "unverified",
+    permissions: {
+      officialApiAuthorisation: "unverified",
+      metadataStorage: "unverified",
+      aiProcessing: "unverified",
+      distribution: "unverified"
+    }
+  };
+}
+function findAdapter(hostname) {
+  const host = hostname.toLowerCase();
+  for (const adapter of PROVIDER_ADAPTERS) {
+    if (adapter.domains.some((d) => host === d || host.endsWith(`.${d}`))) {
+      return adapter;
+    }
+  }
+  return null;
+}
+function adapterFor(hostname) {
+  return findAdapter(hostname) ?? GENERIC_ADAPTER;
+}
+var LEARN_API_BASE = "https://learn.microsoft.com/api/v1";
+var LEARN_API_VERSION = "2023-11-01-preview";
+var LEARN_TOKEN_SCOPE = "https://learn.microsoft.com/.default";
+var LEARN_TOKEN_URL = "https://login.microsoftonline.com";
+var learnTokenCache = null;
+function serverEnv(name) {
+  const proc = globalThis.process;
+  return proc?.env?.[name];
+}
+async function getLearnAccessToken() {
+  const tenantId = serverEnv("MSLEARN_TENANT_ID");
+  const clientId = serverEnv("MSLEARN_CLIENT_ID");
+  const clientSecret = serverEnv("MSLEARN_CLIENT_SECRET");
+  if (!tenantId || !clientId || !clientSecret) {
+    throw new Error("MSLEARN_CREDENTIALS_MISSING");
+  }
+  if (learnTokenCache && Date.now() < learnTokenCache.expiresAt - 6e4) {
+    return learnTokenCache.token;
+  }
+  const response = await fetch(`${LEARN_TOKEN_URL}/${tenantId}/oauth2/v2.0/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: LEARN_TOKEN_SCOPE
+    })
+  });
+  if (!response.ok) {
+    throw new Error("MSLEARN_AUTH_FAILED");
+  }
+  const data = await response.json();
+  learnTokenCache = {
+    token: data.access_token,
+    expiresAt: Date.now() + data.expires_in * 1e3
+  };
+  return data.access_token;
+}
+async function learnApiGet(path) {
+  const token = await getLearnAccessToken();
+  const response = await fetch(
+    `${LEARN_API_BASE}${path}?api-version=${LEARN_API_VERSION}&locale=en-us`,
+    { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } }
+  );
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("MSLEARN_AUTH_FAILED");
+  }
+  if (!response.ok) {
+    throw new Error(`MSLEARN_API_HTTP_${response.status}`);
+  }
+  return await response.json();
+}
+async function fetchMicrosoftLearn(url, courseId) {
+  if (!courseId) throw new Error("MSLEARN_NOT_FOUND");
+  const path = url.pathname.toLowerCase();
+  const isUnit = path.includes("/units/");
+  const isPath = path.includes("/learning-paths/") || path.includes("/paths/");
+  let endpoint = isUnit ? "units" : isPath ? "learning-paths" : "modules";
+  let resourceId = courseId;
+  const direct = await learnApiGet(`/${endpoint}/${resourceId}`).catch(() => null);
+  let item = direct;
+  if (!item) {
+    const resolvedId = await resolveLearnUid(endpoint, courseId);
+    if (!resolvedId) throw new Error("MSLEARN_NOT_FOUND");
+    resourceId = resolvedId;
+    item = await learnApiGet(`/${endpoint}/${resourceId}`);
+  }
+  if (!item) throw new Error("MSLEARN_NOT_FOUND");
+  const itemUrl = typeof item["url"] === "string" ? item["url"] : url.toString();
+  const meta = emptyUnifiedMetadata(itemUrl);
+  const api = "confirmed_api";
+  meta.title = { value: item["title"] ?? null, provenance: api };
+  meta.description = { value: item["summary"] ?? null, provenance: api };
+  meta.institution = { value: "Microsoft", provenance: api };
+  meta.sourceProvider = "Microsoft Learn";
+  meta.durationMinutes = {
+    value: item["duration_in_minutes"] ?? null,
+    provenance: api
+  };
+  meta.language = { value: item["locale"] ?? null, provenance: api };
+  const unitIds = item["units"] ?? [];
+  if (unitIds.length > 0 && !isUnit) {
+    const lessons = [];
+    for (const unitId of unitIds.slice(0, 20)) {
+      try {
+        const unit = await learnApiGet(`/units/${unitId}`);
+        const t = unit["title"] ?? null;
+        if (t) lessons.push(t);
+      } catch {
+      }
+    }
+    meta.lessons = { value: lessons, provenance: lessons.length ? api : "unverified" };
+  }
+  if (isPath) {
+    const moduleIds = item["modules"] ?? [];
+    const moduleTitles = [];
+    for (const moduleId of moduleIds.slice(0, 20)) {
+      try {
+        const m = await learnApiGet(`/modules/${moduleId}`);
+        const t = m["title"] ?? null;
+        if (t) moduleTitles.push(t);
+      } catch {
+      }
+    }
+    meta.modules = {
+      value: moduleTitles,
+      provenance: moduleTitles.length ? api : "unverified"
+    };
+  }
+  meta.retrievalMethod = "official_api";
+  meta.retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
+  meta.aiProcessingPermitted = false;
+  meta.dataUsePermission = "confirmed_api";
+  meta.permissions = {
+    officialApiAuthorisation: "granted",
+    metadataStorage: "granted",
+    aiProcessing: "unverified",
+    // needs explicit authorisation review
+    distribution: "restricted"
+    // ToU 3(b)(14)
+  };
+  return meta;
+}
+var learnSlugCache = /* @__PURE__ */ new Map();
 var LEARN_SLUG_TTL = 10 * 60 * 1e3;
+async function resolveLearnUid(endpoint, slug) {
+  const cached = learnSlugCache.get(slug);
+  if (cached && Date.now() - cached.at < LEARN_SLUG_TTL) return cached.uid;
+  const token = await getLearnAccessToken();
+  const response = await fetch(
+    `${LEARN_API_BASE}/${endpoint}?api-version=${LEARN_API_VERSION}&locale=en-us&maxpagesize=100`,
+    { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } }
+  );
+  if (!response.ok) return null;
+  const page = await response.json();
+  const items = page.value ?? [];
+  const match = items.find(
+    (i) => (i.url ?? "").endsWith(`/${slug}`) || (i.uid ?? "").endsWith(`.${slug}`)
+  );
+  if (match?.uid) {
+    learnSlugCache.set(slug, { uid: match.uid, at: Date.now() });
+    return match.uid;
+  }
+  return null;
+}
+var MICROSOFT_LEARN_ADAPTER = {
+  id: "microsoft_learn",
+  label: "Microsoft Learn",
+  domains: ["learn.microsoft.com"],
+  parseCourseId: (url) => url.pathname.match(/\/(?:modules|units|courses|paths|learning-paths)\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "official_api_available",
+    publicPageReader: "public_page_reader_allowed"
+  },
+  apiDocsUrl: "https://learn.microsoft.com/en-us/training/support/integrations-learn-platform-api-catalog",
+  apiRequirements: "Microsoft Entra ID app registration with app-only access; scope https://learn.microsoft.com/.default. Netlify env vars: MSLEARN_TENANT_ID, MSLEARN_CLIENT_ID, MSLEARN_CLIENT_SECRET.",
+  availableFields: [
+    "title",
+    "summary/description",
+    "duration_in_minutes",
+    "locale",
+    "levels",
+    "roles",
+    "units (verified unit titles)",
+    "url"
+  ],
+  dataUseRestrictions: "Catalogue metadata retrieved via the official Learn Platform API. The API provides metadata and links, not full lesson content. Content remains \xA9 Microsoft; only metadata is stored.",
+  fetchViaApi: fetchMicrosoftLearn
+};
+var COURSERA_API_BASE = "https://api.coursera.org/api";
+async function fetchCoursera(_url, courseId) {
+  const fields = "courseId,name,description,photoUrl,partnerIds,instructorIds,primaryLanguages,plannedCourseHours,durationString";
+  const response = await fetch(
+    `${COURSERA_API_BASE}/courses.v1?q=slug&slug=${encodeURIComponent(courseId)}&fields=${fields}`,
+    { headers: { Accept: "application/json" } }
+  );
+  if (!response.ok) {
+    throw new Error(`COURSERA_API_HTTP_${response.status}`);
+  }
+  const data = await response.json();
+  const course = data.elements?.[0];
+  if (!course) throw new Error("COURSERA_NOT_FOUND");
+  const meta = emptyUnifiedMetadata(`https://www.coursera.org/learn/${courseId}`);
+  const api = "unverified";
+  meta.title = { value: course.name ?? null, provenance: api };
+  meta.description = { value: course.description ?? null, provenance: api };
+  meta.language = {
+    value: course.primaryLanguages?.[0] ?? null,
+    provenance: api
+  };
+  const hours = course.plannedCourseHours ? Number(course.plannedCourseHours) : null;
+  meta.durationMinutes = {
+    value: hours !== null && !Number.isNaN(hours) ? hours * 60 : null,
+    provenance: api
+  };
+  meta.sourceProvider = "Coursera";
+  meta.retrievalMethod = "public_catalog_endpoint";
+  meta.retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
+  meta.aiProcessingPermitted = false;
+  meta.dataUsePermission = "unverified";
+  meta.permissions = {
+    officialApiAuthorisation: "unverified",
+    metadataStorage: "unverified",
+    aiProcessing: "restricted",
+    // ToS: no TDM without written consent
+    distribution: "unverified"
+  };
+  if (course.partnerIds?.[0]) {
+    try {
+      const p = await fetch(
+        `${COURSERA_API_BASE}/partners.v1?id=${course.partnerIds[0]}&fields=name`,
+        { headers: { Accept: "application/json" } }
+      );
+      const pd = await p.json();
+      meta.institution = { value: pd.elements?.[0]?.name ?? null, provenance: api };
+    } catch {
+    }
+  }
+  const instructorNames = [];
+  for (const instructorId of (course.instructorIds ?? []).slice(0, 5)) {
+    try {
+      const r = await fetch(
+        `${COURSERA_API_BASE}/instructors.v1?id=${instructorId}&fields=name`,
+        { headers: { Accept: "application/json" } }
+      );
+      const d = await r.json();
+      const n = d.elements?.[0]?.name;
+      if (n) instructorNames.push(n);
+    } catch {
+    }
+  }
+  meta.instructors = {
+    value: instructorNames,
+    provenance: instructorNames.length ? api : "unverified"
+  };
+  return meta;
+}
+var COURSERA_ADAPTER = {
+  id: "coursera",
+  label: "Coursera",
+  domains: ["coursera.org"],
+  parseCourseId: (url) => url.pathname.match(/^\/learn\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    // Catalog endpoints respond publicly, but they are NOT documented as an
+    // authorised Developer Program API; data use needs the agreement.
+    officialApi: "approval_required",
+    publicPageReader: "manual_import_only"
+  },
+  apiDocsUrl: "https://dev.coursera.com/",
+  apiRequirements: "The Catalog API (api.coursera.org) responds publicly. Formal data-use authorisation \u2014 including AI processing and redistribution \u2014 requires enrolment in the Coursera Developer Program (building.coursera.org/developer-program/agreement) and acceptance of its terms. Coursera Business/Campus/Government APIs are organisation-scoped and do NOT grant marketplace catalogue rights.",
+  availableFields: [
+    "courseId",
+    "name (title)",
+    "description",
+    "slug",
+    "partnerIds",
+    "instructorIds",
+    "primaryLanguages",
+    "plannedCourseHours",
+    "durationString",
+    "courseType"
+  ],
+  dataUseRestrictions: "Coursera Terms of Use (effective 1 January 2026) prohibit scraping and text/data mining without prior written consent. Catalog API metadata retrieval is available; downstream AI structuring is gated until the Developer Program Agreement is accepted by the product owner.",
+  fetchViaApi: fetchCoursera
+};
+var GITHUB_ADAPTER = {
+  id: "github",
+  label: "GitHub",
+  domains: ["github.com"],
+  parseCourseId: (url) => {
+    const m = url.pathname.match(/^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/?$/);
+    return m ? `${m[1]}/${m[2]}` : null;
+  },
+  capabilities: {
+    // Public REST API (api.github.com) is the authorised route — no token
+    // needed for public repos. README/tree structure extraction only.
+    officialApi: "official_api_available",
+    publicPageReader: "page_reader_requires_review"
+  },
+  apiDocsUrl: "https://docs.github.com/rest",
+  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. LearnFlow reads the README and repo listing only \u2014 bounded, no recursive crawl.",
+  availableFields: ["name", "description", "default branch", "license", "README headings", "README list items"],
+  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). LearnFlow stores only the extracted outline and the repo URL.",
+  fetchViaApi: (url, courseId) => {
+    const [owner, repo] = courseId.split("/");
+    if (!owner || !repo) return Promise.reject(new Error("GITHUB_NOT_FOUND"));
+    return fetchGitHubCourseMetadata(url.toString(), owner, repo);
+  }
+};
+var FUTURELEARN_ADAPTER = {
+  id: "futurelearn",
+  label: "FutureLearn",
+  domains: ["futurelearn.com"],
+  parseCourseId: (url) => url.pathname.match(/^\/courses\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "approval_required",
+    publicPageReader: "manual_import_only"
+  },
+  apiDocsUrl: null,
+  apiRequirements: "FutureLearn does not publish a public catalogue API for third parties. Automated page retrieval is disabled pending explicit authorisation; learners retain link saving, paste and manual entry.",
+  availableFields: null,
+  dataUseRestrictions: "FutureLearn terms restrict automated access. Manual workflows remain fully available."
+};
+var UDEMY_ADAPTER = {
+  id: "udemy",
+  label: "Udemy",
+  domains: ["udemy.com"],
+  parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    // Affiliate API v2 is DISCONTINUED (marked since 1 January 2025 on
+    // udemy.com/developers/affiliate/ — page now 403s). No verified
+    // operational marketplace API route exists for third parties today.
+    officialApi: "approval_required",
+    publicPageReader: "manual_import_only"
+  },
+  apiDocsUrl: "https://www.udemy.com/developers/affiliate/",
+  apiRequirements: "The legacy Affiliate API v2 is discontinued (since 1 January 2025). Udemy Business APIs cover only an organisation's own account content and do NOT grant consumer-marketplace catalogue access. An operational, authorised marketplace route must be verified through Udemy's partner programme before any automatic import.",
+  availableFields: null,
+  dataUseRestrictions: "Udemy Terms of Use (updated 31 July 2026) prohibit scraping and automated access outside permitted API functionality. Until an operational authorised route is verified, consumer marketplace import stays user-assisted."
+};
+var EDX_ADAPTER = {
+  id: "edx",
+  label: "edX",
+  domains: ["edx.org"],
+  parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "approval_required",
+    // Phase 5A: automated page retrieval is blocked pending explicit
+    // authorisation review. Learners retain link saving, paste and manual
+    // entry workflows.
+    publicPageReader: "page_reader_requires_review"
+  },
+  apiDocsUrl: "https://docs.edx.org/",
+  apiRequirements: "edX catalogue/discovery APIs require partner credentials (HTTP 403 observed without them). Public page reading remains permitted.",
+  availableFields: ["title", "description", "partner/institution", "levels", "subjects"],
+  dataUseRestrictions: "Catalogue API usage requires edX partner credentials; metadata use is governed by the partner agreement. Public page metadata is treated as permitted-public-metadata."
+};
+var OPENEDX_ADAPTER = {
+  id: "openedx",
+  label: "Open edX installation",
+  domains: ["openedx.org"],
+  parseCourseId: (url) => url.pathname.match(/\/courses\/([^/]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: "credentials_required",
+    publicPageReader: "page_reader_requires_review"
+  },
+  apiDocsUrl: "https://edx.readthedocs.io/projects/edx-platform-api/",
+  apiRequirements: "Open edX is self-hostable: each installation (on its own domain \u2014 this adapter only matches openedx.org itself) defines its own authentication and terms. Supporting an additional installation requires explicitly configuring that domain and reviewing its access terms. Enrolment-gated content is never accessed.",
+  availableFields: ["course structure", "blocks", "discussion topics"],
+  dataUseRestrictions: "Per installation; requires per-domain review."
+};
+var GENERIC_ADAPTER = {
+  id: "unknown",
+  label: "Unrecognised site",
+  domains: [],
+  parseCourseId: () => null,
+  capabilities: {
+    officialApi: "unsupported",
+    // Unknown is NOT "verified permitted": page reading proceeds but the
+    // result is labelled unverified and never presented as an authorised
+    // integration.
+    publicPageReader: "page_reader_requires_review"
+  },
+  apiDocsUrl: null,
+  apiRequirements: null,
+  availableFields: null,
+  dataUseRestrictions: "This provider has not been reviewed. Public accessibility is not authorisation: retrieved metadata is marked unverified and AI structuring of it requires the user to confirm they are authorised to process the content. The link can always be saved and the course entered manually."
+};
+var PROVIDER_ADAPTERS = [
+  MICROSOFT_LEARN_ADAPTER,
+  COURSERA_ADAPTER,
+  GITHUB_ADAPTER,
+  FUTURELEARN_ADAPTER,
+  UDEMY_ADAPTER,
+  EDX_ADAPTER,
+  OPENEDX_ADAPTER
+];
 
 // netlify/functions-src/read-course-page.mts
 var READER_CACHE_TTL_MS = 10 * 60 * 1e3;
 var RATE_LIMIT_WINDOW_MS = 60 * 60 * 1e3;
-var PROHIBITED_PROVIDERS = ["udemy.com"];
-function providerPolicyFor(hostname) {
-  const host = hostname.toLowerCase();
-  return PROHIBITED_PROVIDERS.some((d) => host === d || host.endsWith(`.${d}`)) ? "prohibited" : "allowed";
-}
 var PRIVATE_HOSTNAMES = [
   "localhost",
   "127.0.0.1",
@@ -166,7 +672,8 @@ function validateResearchUrl(raw) {
   return { ok: true, url: parsed };
 }
 function providerBlocked(hostname) {
-  return providerPolicyFor(hostname) === "prohibited";
+  const adapter = adapterFor(hostname);
+  return adapter.id !== "unknown" && adapter.capabilities.publicPageReader !== "public_page_reader_allowed";
 }
 function domainOf(url) {
   try {

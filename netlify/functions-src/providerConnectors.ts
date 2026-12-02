@@ -13,9 +13,12 @@
  *    remains governed by the Developer Program Agreement pending approval
  */
 
+import { fetchGitHubCourseMetadata as fetchGitHubCourseMetadataAdapter } from './githubCourseAdapter';
+
 export type ProviderId =
   | 'coursera'
   | 'futurelearn'
+  | 'github'
   | 'udemy'
   | 'edx'
   | 'openedx'
@@ -568,6 +571,34 @@ const COURSERA_ADAPTER: CourseProviderAdapter = {
 // ------------------------------------------------------ Udemy (corrected)
 
 // ------------------------------------------------------ FutureLearn
+// ------------------------------------------------------ GitHub (course repos)
+const GITHUB_ADAPTER: CourseProviderAdapter = {
+  id: 'github',
+  label: 'GitHub',
+  domains: ['github.com'],
+  parseCourseId: (url) => {
+    const m = url.pathname.match(/^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/?$/);
+    return m ? `${m[1]}/${m[2]}` : null;
+  },
+  capabilities: {
+    // Public REST API (api.github.com) is the authorised route — no token
+    // needed for public repos. README/tree structure extraction only.
+    officialApi: 'official_api_available',
+    publicPageReader: 'page_reader_requires_review',
+  },
+  apiDocsUrl: 'https://docs.github.com/rest',
+  apiRequirements:
+    "GitHub's public REST API serves public repository metadata and content without authentication. LearnFlow reads the README and repo listing only — bounded, no recursive crawl.",
+  availableFields: ['name', 'description', 'default branch', 'license', 'README headings', 'README list items'],
+  dataUseRestrictions:
+    'Public repository content via the official API. Private repos require auth (not supported). LearnFlow stores only the extracted outline and the repo URL.',
+  fetchViaApi: (url: URL, courseId: string) => {
+    const [owner, repo] = courseId.split('/');
+    if (!owner || !repo) return Promise.reject(new Error('GITHUB_NOT_FOUND'));
+    return fetchGitHubCourseMetadataAdapter(url.toString(), owner, repo);
+  },
+};
+
 const FUTURELEARN_ADAPTER: CourseProviderAdapter = {
   id: 'futurelearn',
   label: 'FutureLearn',
@@ -665,6 +696,7 @@ const GENERIC_ADAPTER: CourseProviderAdapter = {
 export const PROVIDER_ADAPTERS: CourseProviderAdapter[] = [
   MICROSOFT_LEARN_ADAPTER,
   COURSERA_ADAPTER,
+  GITHUB_ADAPTER,
   FUTURELEARN_ADAPTER,
   UDEMY_ADAPTER,
   EDX_ADAPTER,

@@ -58,6 +58,15 @@ describe('netlify function — pipeline pieces (real code)', () => {
     expect(providerPolicyFor('www.futurelearn.com')).toBe('allowed');
   });
 
+  it('GitHub adapter: official API available for public repos', () => {
+    const gh = adapterFor('github.com');
+    expect(gh.id).toBe('github');
+    expect(gh.capabilities.officialApi).toBe('official_api_available');
+    expect(gh.capabilities.publicPageReader).toBe('page_reader_requires_review');
+    expect(gh.fetchViaApi).toBeDefined();
+    expect(gh.parseCourseId(new URL('https://github.com/walkinglabs/learn-harness-engineering'))).toBe('walkinglabs/learn-harness-engineering');
+  });
+
   it('adapter capabilities gate automated retrieval: Udemy/FutureLearn manual-only, edX requires review', () => {
     expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('manual_import_only');
     expect(adapterFor('www.futurelearn.com').capabilities.publicPageReader).toBe('manual_import_only');

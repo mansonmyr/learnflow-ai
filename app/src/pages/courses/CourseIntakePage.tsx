@@ -16,6 +16,7 @@ export default function CourseIntakePage() {
   const [method, setMethod] = useState<IntakeMethod>(() =>
     searchParams.get('method') === 'github' ? 'github' : 'choose',
   );
+  const prefillGithubUrl = searchParams.get('method') === 'github' ? sessionStorage.getItem('learnflow-intake-github-prefill') ?? '' : '';
   const [otherOpen, setOtherOpen] = useState(false);
 
   // Shared state between intake steps.
@@ -23,7 +24,7 @@ export default function CourseIntakePage() {
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfProgress, setPdfProgress] = useState('');
-  const [githubUrl, setGithubUrl] = useState('');
+  const [githubUrl, setGithubUrl] = useState(prefillGithubUrl);
   const [githubBranch, setGithubBranch] = useState('');
   const [githubBusy, setGithubBusy] = useState(false);
   const [githubStage, setGithubStage] = useState('');
