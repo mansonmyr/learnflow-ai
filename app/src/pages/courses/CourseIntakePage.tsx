@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
@@ -17,6 +17,16 @@ export default function CourseIntakePage() {
     searchParams.get('method') === 'github' ? 'github' : 'choose',
   );
   const prefillGithubUrl = searchParams.get('method') === 'github' ? sessionStorage.getItem('learnflow-intake-github-prefill') ?? '' : '';
+
+  // React to query-param method changes (e.g. Course Link → GitHub handoff)
+  // even when the component stays mounted on the same route.
+  useEffect(() => {
+    const m = searchParams.get('method');
+    if (m === 'github') {
+      setMethod('github');
+      setOtherOpen(false);
+    }
+  }, [searchParams]);
   const [otherOpen, setOtherOpen] = useState(false);
 
   // Shared state between intake steps.
