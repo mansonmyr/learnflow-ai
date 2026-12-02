@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../components/ui/EmptyState';
+import { PlannerWizard, type WizardResult } from '../components/planner/PlannerWizard';
 import { ErrorMessage } from '../components/ui/ErrorMessage';
 import {
   computeInAppReminders,
@@ -22,11 +23,13 @@ import {
 import {
   applyApprovedPlan,
   completeStudyBlock,
+  deleteAvailabilityRecord,
   listAllPlannerTasks,
   loadAvailability,
   loadStudyBlocks,
   loadStudyPreferences,
   saveStudyBlock,
+  saveWeeklyWindow,
   updateTaskPlannerFields,
 } from '../services/plannerRepository';
 
@@ -52,6 +55,8 @@ export default function PlannerPage() {
 
   // Draft previews (must be explicitly approved before writing)
   const [draftPlan, setDraftPlan] = useState<PlannerOutput | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardPrefs, setWizardPrefs] = useState<StudyPreferences>(prefs);
   const [recoveryPreview, setRecoveryPreview] = useState<RecoveryPlanResult | null>(null);
 
   // Inline duration estimate editing for tasks missing duration
@@ -173,23 +178,35 @@ export default function PlannerPage() {
 
   // ------------------------------------------------------------------ Actions
 
-  const handleGenerateDraft = () => {
+  const handleGenerateDraft = (result: WizardResult) => {
+    if (result.action === 'cancelled') {
+      setWizardOpen(false);
+      return;
+    }
     setError(null);
     setNotice(null);
     setRecoveryPreview(null);
-    const result = generateStudyPlan({
+    // Course selection from wizard step 1 filters the scheduler input —
+    // the deterministic engine remains untouched.
+    const filter = result.taskFilter;
+    const selectedTasks = tasks.filter((t) => filter.has(t.courseId));
+    setPrefs(wizardPrefs);
+    const output = generateStudyPlan({
       nowIso: new Date().toISOString(),
-      preferences: prefs,
+      preferences: wizardPrefs,
       weeklyWindows,
       exceptions,
-      tasks,
+      tasks: selectedTasks,
       existingBlocks: blocks,
     });
-    if (!result.ok) {
-      setError(result.error ?? 'Could not generate a draft schedule.');
+    if (!output.ok) {
+      setError(output.error ?? 'Could not generate a draft schedule.');
+      setWizardOpen(false);
       return;
     }
-    setDraftPlan(result);
+    setDraftPlan(output);
+    setWizardOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleApproveDraft = async () => {
@@ -404,7 +421,10 @@ export default function PlannerPage() {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={handleGenerateDraft}
+            onClick={() => {
+              setWizardPrefs(prefs);
+              setWizardOpen(true);
+            }}
             disabled={loading || busy}
           >
             Generate Draft Plan
@@ -704,7 +724,27 @@ export default function PlannerPage() {
             </div>
           </div>
 
-          {missedBlocksHistory.length > 0 && (
+          <PlannerWizard
+        open={wizardOpen}
+        tasks={tasks}
+        blocks={blocks}
+        preferences={prefs}
+        weeklyWindows={weeklyWindows}
+        exceptions={exceptions}
+        onClose={() => setWizardOpen(false)}
+        onGenerate={handleGenerateDraft}
+        onSaveWindow={async (win) => {
+          if (!user) return;
+          await saveWeeklyWindow(user.uid, win);
+        }}
+        onDeleteWindow={async (id) => {
+          if (!user) return;
+          await deleteAvailabilityRecord(user.uid, id);
+        }}
+        busy={busy}
+      />
+
+      {missedBlocksHistory.length > 0 && (
             <div className="card card-muted">
               <h2>Missed Sessions History ({missedBlocksHistory.length})</h2>
               <ul className="task-view-list">
