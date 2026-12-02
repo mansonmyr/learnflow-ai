@@ -440,8 +440,9 @@ export default function PlannerPage() {
     <section className="page">
       <header className="page-header page-header-actions">
         <div>
-          <h1>Study Planner</h1>
-          <p>
+          <h1>ILMUtime</h1>
+          <p className="ilmutime-tagline">Your time for knowledge.</p>
+          <p className="muted">
             Deterministic weekly &amp; daily schedule ({prefs.timezone} · {remainingStudyMinutes} min remaining).
           </p>
         </div>
