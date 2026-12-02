@@ -35,6 +35,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOutUser = useCallback(async () => {
     const { auth } = getFirebaseServices();
     await signOut(auth);
+    // PWA hygiene (Phase 5D D1): the service worker caches ONLY the app
+    // shell and immutable static assets (never user data), so no private
+    // cache needs clearing. Firebase auth persistence is cleared by
+    // signOut itself; the user-scoped timer key and outbox entries remain
+    // under their originating UID for that user's next sign-in.
   }, []);
 
   const value = useMemo(

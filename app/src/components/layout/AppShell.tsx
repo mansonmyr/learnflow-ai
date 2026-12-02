@@ -1,5 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
+import { OfflineIndicator } from '../ui/OfflineIndicator';
+
 import { useAuth } from '../../auth/AuthContext';
 
 const NAV_ITEMS = [
@@ -62,7 +64,8 @@ export function AppShell() {
       </nav>
 
       <main className="app-main" id="main-content">
-        <Outlet />
+        <OfflineIndicator />
+      <Outlet />
       </main>
     </div>
   );
