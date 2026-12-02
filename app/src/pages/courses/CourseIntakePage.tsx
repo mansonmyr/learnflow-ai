@@ -6,8 +6,9 @@ import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtrac
 import { importGitHubRepository, isGitHubRepoUrl } from '../../domain/githubImporter';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { ScreenshotImportStage, type ScreenshotImportResult } from './ScreenshotImportStage';
+import { ForageSimulationWizard } from './ForageSimulationWizard';
 
-type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url' | 'github' | 'screenshot';
+type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url' | 'github' | 'screenshot' | 'forage';
 
 export default function CourseIntakePage() {
   const navigate = useNavigate();
@@ -134,6 +135,11 @@ export default function CourseIntakePage() {
             <h2>Upload screenshots</h2>
             <p className="muted">Extract course text from screenshots with on-device OCR.</p>
           </button>
+          <button type="button" className="intake-option glass-surface" onClick={() => setMethod('forage')}>
+            <span className="intake-icon" aria-hidden="true">✔</span>
+            <h2>Add a Forage Simulation</h2>
+            <p className="muted">Plan an external job simulation with your own manual tasks.</p>
+          </button>
         </div>
       )}
 
@@ -229,6 +235,8 @@ export default function CourseIntakePage() {
           />
         </div>
       )}
+
+      {method === 'forage' && <ForageSimulationWizard />}
 
       {method === 'url' && (
         <div className="card solid-surface">
