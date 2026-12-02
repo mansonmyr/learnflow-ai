@@ -77,6 +77,16 @@ export default function FocusPage() {
 
   const { user } = useAuth();
 
+  // Local re-render loop for the countdown display: the provider's tick
+  // updates its own subtree, but the memoised context value doesn't change
+  // on ticks, so the page needs its own heartbeat while a segment runs.
+  const [, forceTick] = useState(0);
+  useEffect(() => {
+    if (!state || isPaused(state)) return;
+    const t = setInterval(() => forceTick((n) => n + 1), 250);
+    return () => clearInterval(t);
+  }, [state]);
+
   // Page-local selection state (course/task) — feeds startFocus.
   const [selectedCourse, setSelectedCourse] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState('');
