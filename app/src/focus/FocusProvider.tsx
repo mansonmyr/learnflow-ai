@@ -312,47 +312,62 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     persist(next);
   }, [focusMinutes, persist]);
 
-  // Segment completion watcher — lives here so a Pomodoro transition fires
-  // even while the learner is browsing another page.
+  // Segment completion watcher — polled on the tick loop, because expiry
+  // does not change `state` identity (a dep on [state] would only fire on
+  // the NEXT user action, never at the moment the countdown reaches zero).
+  // Lives here so a Pomodoro transition fires even while the learner is
+  // browsing another page.
   const breakMinutesRef = useRef(breakMinutes);
   breakMinutesRef.current = breakMinutes;
   const longBreakMinRef = useRef(longBreakMin);
   longBreakMinRef.current = longBreakMin;
+  const advancingRef = useRef(false);
+  const soundOnRef = useRef(soundOn);
+  soundOnRef.current = soundOn;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
 
   useEffect(() => {
-    if (!state || state.pausedAt !== null) return;
-    if (!isExpired(state, Date.now())) return;
-    (async () => {
-      const now = Date.now();
-      if (soundOn && audioRef.current) {
-        // Priority chime: BGM dips, bell rings in the same context, BGM resumes.
-        void audioRef.current.chimeBell();
-      } else {
-        void playChime(volume);
+    const advance = async () => {
+      const s = stateRef.current;
+      if (!s || s.pausedAt !== null || advancingRef.current) return;
+      if (!isExpired(s, Date.now())) return;
+      advancingRef.current = true;
+      try {
+        const now = Date.now();
+        if (soundOnRef.current && audioRef.current) {
+          // Priority chime: BGM dips, bell rings in the same context, BGM resumes.
+          void audioRef.current.chimeBell();
+        } else {
+          void playChime(volumeRef.current);
+        }
+        if (s.kind === 'focus') {
+          await recordSession(s, 'completed', Math.round(s.plannedMs / 60_000));
+          const next = nextSegment(s, longBreakMinRef.current);
+          const plannedMs =
+            next.kind === 'short_break' ? breakMinutesRef.current * 60_000 : next.plannedMs;
+          setCompletionNotice(
+            next.kind === 'long_break'
+              ? `Great cycle ${next.completedFocusCycles} — take a long break (${longBreakMinRef.current} min).`
+              : `Focus session complete — take a ${breakMinutesRef.current}-minute break.`,
+          );
+          persist(startSegment(next.kind, plannedMs, {
+            courseId: s.courseId,
+            courseTitle: s.courseTitle,
+            taskTitle: s.taskTitle,
+            completedFocusCycles: next.completedFocusCycles,
+          }, now));
+        } else {
+          setCompletionNotice('Break finished — start another focus session when ready.');
+          persist(null);
+        }
+      } finally {
+        advancingRef.current = false;
       }
-      if (state.kind === 'focus') {
-        await recordSession(state, 'completed', Math.round(state.plannedMs / 60_000));
-        const next = nextSegment(state, longBreakMinRef.current);
-        const plannedMs =
-          next.kind === 'short_break' ? breakMinutesRef.current * 60_000 : next.plannedMs;
-        setCompletionNotice(
-          next.kind === 'long_break'
-            ? `Great cycle ${next.completedFocusCycles} — take a long break (${longBreakMinRef.current} min).`
-            : `Focus session complete — take a ${breakMinutesRef.current}-minute break.`,
-        );
-        persist(startSegment(next.kind, plannedMs, {
-          courseId: state.courseId,
-          courseTitle: state.courseTitle,
-          taskTitle: state.taskTitle,
-          completedFocusCycles: next.completedFocusCycles,
-        }, now));
-      } else {
-        setCompletionNotice('Break finished — start another focus session when ready.');
-        persist(null);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state]);
+    };
+    const t = setInterval(() => void advance(), 300);
+    return () => clearInterval(t);
+  }, [persist, recordSession]);
 
   const pauseResume = useCallback(() => {
     const s = stateRef.current;
