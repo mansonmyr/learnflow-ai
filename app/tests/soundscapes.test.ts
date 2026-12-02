@@ -62,7 +62,12 @@ function stubCtor() {
   }
   class FakeFilter {
     type = 'lowpass';
-    frequency = { value: 0 };
+    frequency = {
+      value: 0,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+    };
     Q = { value: 0 };
     connect() {}
   }
@@ -103,8 +108,13 @@ describe('soundscape definitions', () => {
     expect(labels).toEqual([
       'Balanced Noise', 'Bright Noise', 'Dark Noise', 'Ocean', 'Rain',
       'Stream', 'Night Forest', 'Fire', 'Babble', 'Steam', 'Aeroplane',
-      'Boat', 'Bus', 'Train', 'Rain on Roof', 'Morning Forest',
+      'Happy Rain', 'Morning Forest',
     ]);
+    expect(SOUNDSCAPES.length).toBe(13);
+    // Boat/Bus/Train removed (user feedback: sounded identical, unlike real transport)
+    expect(labels).not.toContain('Boat');
+    expect(labels).not.toContain('Bus');
+    expect(labels).not.toContain('Train');
   });
 
   it('organises them into the requested categories', () => {
@@ -119,13 +129,13 @@ describe('soundscape definitions', () => {
   });
 
   it('looks up by id', () => {
-    expect(soundscapeById('rain_roof')?.label).toBe('Rain on Roof');
+    expect(soundscapeById('rain_roof')?.label).toBe('Happy Rain');
     expect(soundscapeById('missing')).toBeUndefined();
   });
 });
 
 describe('soundscape lifecycle (stub AudioContext)', () => {
-  it('every one of the 16 soundscapes starts and stops cleanly', async () => {
+  it('every soundscape starts and stops cleanly', async () => {
     for (const sc of SOUNDSCAPES) {
       const { FakeCtor, created } = stubCtor();
       const handle = startSoundscape(sc.id, 0.4, FakeCtor as never);
@@ -144,7 +154,7 @@ describe('soundscape lifecycle (stub AudioContext)', () => {
       await handle.stop();
       void handle;
     }
-    expect(SOUNDSCAPES.length).toBe(16);
+    expect(SOUNDSCAPES.length).toBe(13);
   });
 
   it('stop() is idempotent and closes the context once', async () => {

@@ -160,11 +160,20 @@ export interface AudioHandle {
 }
 
 type AudioCtor = new () => {
+    currentTime: number;
   createBufferSource(): { buffer: unknown; loop: boolean; connect(n: unknown): void; start(): void; stop(): void; onended?: () => void };
-  createGain(): { gain: { value: number }; connect(n: unknown): void };
+  createGain(): {
+    gain: {
+      value: number;
+      setValueAtTime(v: number, t: number): void;
+      linearRampToValueAtTime(v: number, t: number): void;
+      exponentialRampToValueAtTime(v: number, t: number): void;
+    };
+    connect(n: unknown): void;
+  };
   createBuffer(channels: number, length: number, sampleRate: number): { getChannelData(c: number): Float32Array };
   createBiquadFilter(): { type: string; frequency: { value: number }; Q?: { value: number }; connect(n: unknown): void };
-  createOscillator(): { type: string; frequency: { value: number }; connect(n: unknown): void; start(): void; stop(): void };
+  createOscillator(): { type: string; frequency: { value: number }; connect(n: unknown): void; start(when?: number): void; stop(when?: number): void };
   destination: unknown;
   sampleRate: number;
   state: string;
@@ -275,4 +284,59 @@ export function startAudio(kind: NoiseKind, volume: number, Ctor?: AudioCtor): A
       gain.gain.value = Math.max(0, Math.min(1, v));
     },
   };
+}
+
+
+// ---------------------------------------------------------------- chime bell
+
+/**
+ * Chime bell — plays a two-tone bell strike to announce a Pomodoro
+ * transition (focus→break and break→focus). Pure Web Audio, no assets:
+ * two sine partials with a slight detune and exponential decay produce a
+ * bell-like timbre. Uses its own short-lived AudioContext.
+ */
+export function playChime(volume = 0.5, Ctor?: AudioCtor): Promise<void> {
+  const AC: AudioCtor =
+    Ctor ??
+    (globalThis as unknown as { AudioContext?: AudioCtor }).AudioContext ??
+    (globalThis as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext!;
+  if (!AC) return Promise.resolve();
+  const ac = new AC();
+  const now = ac.currentTime;
+
+  const strike = (freq: number, startOffset: number, gainValue: number) => {
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, now + startOffset);
+    // bell strike: fast attack, long exponential ring-out
+    g.gain.linearRampToValueAtTime(gainValue * Math.max(0, Math.min(1, volume)) * 2, now + startOffset + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + 1.8);
+    g.connect(ac.destination);
+    // fundamental + detuned partial + 2.7x partial (bell inharmonicity)
+    for (const [mult, amp] of [[1, 1], [2.02, 0.4], [2.7, 0.25]] as const) {
+      const osc = ac.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq * mult;
+      const pg = ac.createGain();
+      pg.gain.value = amp;
+      osc.connect(pg);
+      pg.connect(g);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + 1.9);
+    }
+  };
+
+  // Two-note chime: E5 then C5 — "time's up" contour
+  strike(659.25, 0, 0.35);   // E5
+  strike(523.25, 0.35, 0.4); // C5
+
+  return new Promise((resolve) => {
+    setTimeout(async () => {
+      try {
+        await ac.close();
+      } catch {
+        // ignore
+      }
+      resolve();
+    }, 2400);
+  });
 }

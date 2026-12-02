@@ -23,6 +23,7 @@ import {
   persistState,
   remainingMs,
   resume as resumeSegment,
+  playChime,
   startSegment,
   type PomodoroState,
   type SessionKind,
@@ -226,6 +227,7 @@ export default function FocusPage() {
     (async () => {
       const now = Date.now();
       if (state.kind === 'focus') {
+        void playChime(volume); // focus → break transition chime
         await recordSession(state, 'completed', Math.round(state.plannedMs / 60_000));
         const next = nextSegment(state, longBreakMin);
         const plannedMs =
@@ -242,6 +244,7 @@ export default function FocusPage() {
           completedFocusCycles: next.completedFocusCycles,
         }, now));
       } else {
+        void playChime(volume); // break → focus transition chime
         setCompletionNotice('Break finished — start another focus session when ready.');
         persist(null);
       }
