@@ -1726,14 +1726,28 @@ html[data-theme="light"] .btn-secondary {
   text-align: center;
 }
 
+.focus-auto-stop {
+  max-width: 150px;
+}
+
 .focus-auto-stop-inputs {
   display: flex;
-  gap: 0.35rem;
+  gap: 0.25rem;
 }
 
 .focus-auto-stop-inputs input {
-  width: 3.2rem;
+  width: 2.6rem;
+  min-width: 0;
+  padding: 0.35rem 0.25rem;
   text-align: center;
+  font-size: 0.9rem;
+}
+
+.focus-auto-stop-start,
+.focus-auto-stop-cancel {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
 }
 
 .focus-sound-icon { display: grid; place-items: center; }

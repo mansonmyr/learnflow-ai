@@ -240,6 +240,28 @@ export default function FocusPage() {
     }, totalMs);
   }, [autoStop.h, autoStop.m, autoStop.s, soundOn, stopAudio]);
 
+  const autoStopTotal = useCallback((): number => {
+    return (
+      (Number(autoStop.h) || 0) * 3_600_000 +
+      (Number(autoStop.m) || 0) * 60_000 +
+      (Number(autoStop.s) || 0) * 1000
+    );
+  }, [autoStop.h, autoStop.m, autoStop.s]);
+
+  const startAutoStop = useCallback(() => {
+    if (!soundOn) return;
+    scheduleAutoStop();
+  }, [soundOn, scheduleAutoStop]);
+
+  const cancelAutoStop = useCallback(() => {
+    if (autoStopTimerRef.current) {
+      clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
+    autoStopDeadlineRef.current = null;
+    setAutoStopRemainingMs(null);
+  }, []);
+
   // Unmount: stop audio, persist state
   useEffect(() => {
     return () => {
@@ -377,21 +399,6 @@ export default function FocusPage() {
   useEffect(() => {
     audioRef.current?.setVolume(muted ? 0 : volume);
   }, [volume, muted]);
-
-  // Auto-stop follows the sound state: keyed-in values start the countdown
-  // immediately (playing) or arm it for when playback begins.
-  useEffect(() => {
-    if (soundOn) scheduleAutoStop();
-    else {
-      if (autoStopTimerRef.current) {
-        clearTimeout(autoStopTimerRef.current);
-        autoStopTimerRef.current = null;
-      }
-      autoStopDeadlineRef.current = null;
-      setAutoStopRemainingMs(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [soundOn, autoStop.h, autoStop.m, autoStop.s]);
 
   useEffect(() => {
     // Switching soundscape while playing: restart with the new scene
@@ -559,7 +566,7 @@ export default function FocusPage() {
                   onChange={(e) => setVolume(Number(e.target.value) / 100)}
                 />
               </label>
-              <label className="field focus-auto-stop">
+              <label className="field focus-auto-stop" title="Auto-stop: hours, minutes, seconds — press Start to begin the countdown">
                 Auto-stop (hh mm ss)
                 <span className="focus-auto-stop-inputs">
                   <input
@@ -591,6 +598,28 @@ export default function FocusPage() {
                   />
                 </span>
               </label>
+              {soundOn && (
+                autoStopRemainingMs !== null ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost focus-auto-stop-cancel"
+                    onClick={cancelAutoStop}
+                    aria-label="Cancel auto-stop countdown"
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary focus-auto-stop-start"
+                    onClick={startAutoStop}
+                    disabled={autoStopTotal() <= 0}
+                    aria-label="Start auto-stop countdown"
+                  >
+                    Start
+                  </button>
+                )
+              )}
             </div>
             <p className="muted focus-auto-stop-countdown" aria-live="off">
               {autoStopRemainingMs !== null
