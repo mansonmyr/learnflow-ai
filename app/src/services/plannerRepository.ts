@@ -363,3 +363,44 @@ export async function loadFocusSessions(uid: string, limit = 20): Promise<Stored
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     .slice(0, limit);
 }
+
+// ---------------------------------------------------------------- Streak settings
+
+/** Streak settings document id (singleton under preferences). */
+const STREAK_SETTINGS_ID = 'streaks';
+
+export async function loadPersistedStateStreaks(uid: string): Promise<import('../domain/streaks').StreakSettings | null> {
+  const { db } = getFirebaseServices();
+  const snap = await getDoc(doc(db, `${userPreferencesPath(uid)}/${STREAK_SETTINGS_ID}`));
+  if (!snap.exists()) return null;
+  const d = snap.data() as Record<string, unknown>;
+  if (typeof d.dailyGoalMinutes !== 'number' || typeof d.timezone !== 'string') return null;
+  return {
+    dailyGoalMinutes: d.dailyGoalMinutes as number,
+    effectiveFrom: String(d.effectiveFrom ?? ''),
+    activeDays: Array.isArray(d.activeDays) ? (d.activeDays as number[]) : [1, 2, 3, 4, 5],
+    timezone: d.timezone as string,
+    confirmedAt: String(d.confirmedAt ?? new Date().toISOString()),
+  };
+}
+
+export async function persistStreakSettings(uid: string, settings: import('../domain/streaks').StreakSettings): Promise<void> {
+  const { db } = getFirebaseServices();
+  await setDoc(doc(db, `${userPreferencesPath(uid)}/${STREAK_SETTINGS_ID}`), {
+    ...settings,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/** All focus sessions (bounded: newest 365) as streak inputs. */
+export async function listFocusSessionsForStreaks(uid: string): Promise<Array<{ id: string; startedAt: string; actualMinutes: number; status: string; taskTitle: string | null; courseTitle: string | null }>> {
+  const loaded = await loadFocusSessions(uid, 365);
+  return loaded.map((s) => ({
+    id: s.id,
+    startedAt: s.startedAt,
+    actualMinutes: s.actualMinutes,
+    status: s.status,
+    taskTitle: s.taskTitle,
+    courseTitle: s.courseTitle,
+  }));
+}

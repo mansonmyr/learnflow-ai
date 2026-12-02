@@ -7,6 +7,7 @@ import { PlannerWizard, type WizardResult } from '../components/planner/PlannerW
 import { DayTimeline } from '../components/planner/DayTimeline';
 import { DraftPlanReview } from '../components/planner/DraftPlanReview';
 import { ExportDialog } from '../components/planner/ExportDialog';
+import { StreakDashboard } from '../components/planner/StreakDashboard';
 import { ErrorMessage } from '../components/ui/ErrorMessage';
 import {
   computeInAppReminders,
@@ -770,6 +771,8 @@ export default function PlannerPage() {
         weekEnd={weekEnd}
         onClose={() => setExportOpen(false)}
       />
+
+      <StreakDashboard timezone={prefs.timezone} />
 
       {missedBlocksHistory.length > 0 && (
             <div className="card card-muted">
