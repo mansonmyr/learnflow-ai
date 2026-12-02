@@ -1590,3 +1590,41 @@ html[data-theme="light"] .btn-secondary {
 }
 
 .intake-subgroup { margin-top: 0.75rem; }
+
+/* ---------- Soundscape picker (spacious flat grid) ---------- */
+
+.focus-sound { margin-top: 0.6rem; }
+
+.focus-sound-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.5rem;
+  margin: 0.6rem 0;
+}
+
+.focus-sound-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 0.88rem;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.focus-sound-option:hover { background: rgba(255, 255, 255, 0.8); }
+
+.focus-sound-selected {
+  border-color: var(--primary);
+  background: rgba(255, 255, 255, 0.95);
+  font-weight: 600;
+}
+
+.focus-sound-controls {
+  margin: 0.8rem 0 0.4rem;
+  align-items: center;
+}
+
+.focus-volume { flex: 1; min-width: 140px; }

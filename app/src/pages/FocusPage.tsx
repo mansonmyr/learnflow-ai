@@ -50,12 +50,9 @@ function fmt(ms: number): string {
 
 import {
   SOUNDSCAPES,
-  soundscapeCategories,
   startSoundscape,
   type SoundscapeHandle,
 } from '../lib/soundscapes';
-
-const SOUND_CATEGORIES = soundscapeCategories();
 
 const KIND_LABELS: Record<SessionKind, string> = {
   focus: 'Focus',
@@ -88,7 +85,6 @@ export default function FocusPage() {
   const [volume, setVolume] = useState(0.35);
   const [muted, setMuted] = useState(false);
   const audioRef = useRef<SoundscapeHandle | null>(null);
-  const [soundOpen, setSoundOpen] = useState(false);
 
   const stateRef = useRef<PomodoroState | null>(null);
   stateRef.current = state;
@@ -432,36 +428,28 @@ export default function FocusPage() {
 
         <div className="card focus-secondary">
           <h2>Background sound</h2>
-          <button type="button" className="link" onClick={() => setSoundOpen((o) => !o)}>
-            {soundOpen ? 'Hide sound controls' : 'Show sound controls'}
-          </button>
-          {soundOpen && (
-            <div className="focus-sound">
-              {SOUND_CATEGORIES.map((cat) => (
-                <div key={cat} className="focus-sound-category">
-                  <strong>{cat}</strong>
-                  {SOUNDSCAPES.filter((sc) => sc.category === cat).map((sc) => (
-                    <label key={sc.id}>
-                      <input
-                        type="radio"
-                        name="soundscape"
-                        checked={soundscapeId === sc.id}
-                        onChange={() => setSoundscapeId(sc.id)}
-                      />
-                      {sc.label}
-                    </label>
-                  ))}
-                </div>
+          <div className="focus-sound">
+            <div className="focus-sound-grid">
+              {SOUNDSCAPES.map((sc) => (
+                <label key={sc.id} className={`focus-sound-option${soundscapeId === sc.id ? ' focus-sound-selected' : ''}`}>
+                  <input
+                    type="radio"
+                    name="soundscape"
+                    checked={soundscapeId === sc.id}
+                    onChange={() => setSoundscapeId(sc.id)}
+                  />
+                  <span>{sc.label}</span>
+                </label>
               ))}
-              <div className="wizard-inline-actions">
-                <button type="button" className="btn btn-secondary" onClick={() => void toggleSound()}>
-                  {soundOn ? 'Pause sound' : 'Play sound'}
-                </button>
-                <button type="button" className="btn btn-ghost" onClick={() => setMuted((m) => !m)}>
-                  {muted ? 'Unmute' : 'Mute'}
-                </button>
-              </div>
-              <label className="field">
+            </div>
+            <div className="wizard-inline-actions focus-sound-controls">
+              <button type="button" className="btn btn-secondary" onClick={() => void toggleSound()}>
+                {soundOn ? 'Pause sound' : 'Play sound'}
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setMuted((m) => !m)}>
+                {muted ? 'Unmute' : 'Mute'}
+              </button>
+              <label className="field focus-volume">
                 Volume
                 <input
                   type="range"
@@ -471,11 +459,11 @@ export default function FocusPage() {
                   onChange={(e) => setVolume(Number(e.target.value) / 100)}
                 />
               </label>
-              <p className="muted">
-                All 16 soundscapes are generated locally in your browser — nothing is streamed, downloaded or recorded.
-              </p>
             </div>
-          )}
+            <p className="muted">
+              All 16 soundscapes are generated locally in your browser — nothing is streamed, downloaded or recorded.
+            </p>
+          </div>
 
           <h2>Session history</h2>
           {syncNotice && <p className="muted" role="status">{syncNotice}</p>}

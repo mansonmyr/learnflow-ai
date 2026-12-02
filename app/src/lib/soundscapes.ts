@@ -23,16 +23,16 @@ export const SOUNDSCAPES: SoundscapeDef[] = [
   { id: 'ocean', label: 'Ocean', category: 'Nature', description: 'Layered low waves with slow amplitude modulation.' },
   { id: 'rain', label: 'Rain', category: 'Rain & water', description: 'Filtered broadband rain with irregular droplets.' },
   { id: 'stream', label: 'Stream', category: 'Rain & water', description: 'Continuous flowing water with subtle modulation.' },
-  { id: 'night', label: 'Night', category: 'Night', description: 'Restrained nocturnal ambience.' },
-  { id: 'fire', label: 'Fire', category: 'Fire & ambience', description: 'Low bed with irregular crackle bursts.' },
+  { id: 'night', label: 'Night Forest', category: 'Nature', description: 'Crickets and a distant owl under dark trees.' },
+  { id: 'fire', label: 'Fire', category: 'Fire & ambience', description: 'Ember rumble with sharp popping crackles.' },
   { id: 'babble', label: 'Babble', category: 'Indoor environments', description: 'Band-limited overlapping murmur. No intelligible speech.' },
   { id: 'steam', label: 'Steam', category: 'Indoor environments', description: 'Broadband hiss with intermittent releases.' },
-  { id: 'aeroplane', label: 'Aeroplane', category: 'Travel', description: 'Low engine hum with cabin noise.' },
-  { id: 'boat', label: 'Boat', category: 'Travel', description: 'Steady low engine hum and water.' },
-  { id: 'bus', label: 'Bus', category: 'Travel', description: 'Low mechanical hum and gentle vibration.' },
-  { id: 'train', label: 'Train', category: 'Travel', description: 'Rhythmic low mechanical pulses.' },
-  { id: 'rain_roof', label: 'Rain on Roof', category: 'Rain & water', description: 'Rainfall with resonant surface impacts.' },
-  { id: 'quiet_night', label: 'Quiet Night', category: 'Night', description: 'Very low-level ambient background.' },
+  { id: 'aeroplane', label: 'Aeroplane', category: 'Travel', description: 'Jet cabin roar with a faint engine whine.' },
+  { id: 'boat', label: 'Boat', category: 'Travel', description: 'Slow diesel chug and water slapping the hull.' },
+  { id: 'bus', label: 'Bus', category: 'Travel', description: 'Deep idle with occasional hydraulic door hiss.' },
+  { id: 'train', label: 'Train', category: 'Travel', description: 'Two-beat wheel clacks over rail rumble.' },
+  { id: 'rain_roof', label: 'Rain on Roof', category: 'Rain & water', description: 'Hollow resonant drumming on a metal roof.' },
+  { id: 'quiet_night', label: 'Morning Forest', category: 'Nature', description: 'Songbirds greeting the dawn over soft air.' },
 ];
 
 export function soundscapeById(id: string): SoundscapeDef | undefined {
@@ -61,6 +61,7 @@ interface ScopedNodes {
         value: number;
         setValueAtTime(v: number, t: number): void;
         linearRampToValueAtTime(v: number, t: number): void;
+        exponentialRampToValueAtTime(v: number, t: number): void;
         cancelScheduledValues(t: number): void;
       };
       connect(n: unknown): void;
@@ -69,12 +70,22 @@ interface ScopedNodes {
     createBuffer(ch: number, len: number, sr: number): { getChannelData(c: number): Float32Array };
     createBufferSource(): {
       buffer: unknown; loop: boolean; playbackRate?: { value: number };
-      connect(n: unknown): void; start(when?: number): void; stop(): void;
+      connect(n: unknown): void; start(when?: number): void; stop(when?: number): void;
     };
     createBiquadFilter(): {
       type: string; frequency: { value: number }; Q: { value: number }; connect(n: unknown): void;
     };
-    createOscillator(): { type: string; frequency: { value: number }; connect(n: unknown): void; start(when?: number): void; stop(when?: number): void };
+    createOscillator(): {
+      type: string;
+      frequency: {
+        value: number;
+        setValueAtTime(v: number, t: number): void;
+        linearRampToValueAtTime(v: number, t: number): void;
+      };
+      connect(n: unknown): void;
+      start(when?: number): void;
+      stop(when?: number): void;
+    };
   };
 }
 
@@ -228,26 +239,83 @@ export function startSoundscape(
       break;
     }
     case 'night': {
-      loopNoise('brown', 320, 'lowpass', 0.7);
-      tone(rand(420, 460), 0.015); // faint distant tone
-      break;
-    }
-    case 'fire': {
-      loopNoise('brown', 400, 'lowpass', 0.85);
-      const crackle = setInterval(() => {
-        if (Math.random() < 0.55) return;
+      // Night forest: dark wind bed + cricket chirps + occasional owl.
+      loopNoise('brown', 300, 'lowpass', 0.5);
+      const cricket = () => {
         const g = ctx.createGain();
-        g.gain.value = rand(0.03, 0.1);
+        g.gain.value = rand(0.015, 0.035);
         const osc = ctx.createOscillator();
         osc.type = 'square';
-        osc.frequency.value = rand(800, 2400);
+        osc.frequency.value = rand(3800, 4600); // cricket stridulation band
+        osc.connect(g);
+        g.connect(master);
+        const t = ctx.currentTime;
+        // 3-4 rapid chirp pulses
+        for (let k = 0; k < 3 + (Math.random() < 0.5 ? 1 : 0); k++) {
+          osc.start(t + k * 0.09);
+          osc.stop(t + k * 0.09 + 0.05);
+          sources.push(osc);
+        }
+      };
+      const owl = () => {
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, ctx.currentTime);
+        g.gain.linearRampToValueAtTime(0.04, ctx.currentTime + 0.15);
+        g.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.9);
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(rand(340, 380), ctx.currentTime);
+        osc.frequency.linearRampToValueAtTime(rand(300, 330), ctx.currentTime + 0.7);
         osc.connect(g);
         g.connect(master);
         osc.start();
-        osc.stop(ctx.currentTime + rand(0.02, 0.05));
+        osc.stop(ctx.currentTime + 1.0);
         sources.push(osc);
-      }, 140);
-      sources.push({ stop: () => clearInterval(crackle) });
+      };
+      const cricketTimer = setInterval(cricket, 520);
+      const owlTimer = setInterval(() => { if (Math.random() < 0.3) owl(); }, 9000);
+      owl();
+      sources.push({ stop: () => { clearInterval(cricketTimer); clearInterval(owlTimer); } });
+      break;
+    }
+    case 'fire': {
+      // Ember bed: low rumble that flickers.
+      const bed = loopNoise('brown', 260, 'lowpass', 0.95);
+      lfoGain(bed.g, 0.7, 0.25);
+      // CRACKLE: short full-spectrum NOISE bursts with exponential decay —
+      // this is what makes fire sound like fire (not tonal pings).
+      const crackleBurst = () => {
+        const dur = rand(0.015, 0.06);
+        const buffer = ctx.createBuffer(1, Math.ceil(ac.sampleRate * dur), ac.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          // sharp attack, exponential decay — pop/crackle character
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 3);
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const g = ctx.createGain();
+        g.gain.value = rand(0.08, 0.3);
+        // random pop colouration via bandpass around 1-4 kHz
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = rand(1000, 4000);
+        bp.Q.value = rand(0.5, 1.5);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(master);
+        src.start();
+        sources.push(src);
+      };
+      // Dense micro-crackle + sparser loud pops
+      const micro = setInterval(() => {
+        const n = 1 + Math.floor(Math.random() * 3);
+        for (let k = 0; k < n; k++) crackleBurst();
+      }, 120);
+      const pop = setInterval(() => {
+        if (Math.random() < 0.5) crackleBurst();
+      }, 700);
+      sources.push({ stop: () => { clearInterval(micro); clearInterval(pop); } });
       break;
     }
     case 'babble': {
@@ -277,50 +345,142 @@ export function startSoundscape(
       break;
     }
     case 'aeroplane': {
-      loopNoise('brown', 250, 'lowpass', 0.95);
-      tone(95, 0.07);
-      tone(120, 0.05);
+      // Jet cabin: high-altitude airy ROAR (broadband, slightly bright) +
+      // faint engine whine — no rhythm, continuous pressure.
+      loopNoise('white', 1400, 'lowpass', 0.7);
+      const whine = tone(rand(420, 480), 0.025);
+      lfoGain(whine.g, 0.15, 0.01);
       break;
     }
     case 'boat': {
-      loopNoise('brown', 300, 'lowpass', 0.9);
-      const hum = tone(80, 0.08);
-      lfoGain(hum.g, 0.25, 0.03);
-      break;
-    }
-    case 'bus': {
-      loopNoise('brown', 200, 'lowpass', 0.95);
-      tone(65, 0.09);
-      const vib = tone(130, 0.03);
-      lfoGain(vib.g, 4, 0.015);
-      break;
-    }
-    case 'train': {
-      loopNoise('brown', 240, 'lowpass', 0.85);
-      const pulse = tone(55, 0.1);
-      lfoGain(pulse.g, 1.8, 0.08); // rhythmic clack
-      break;
-    }
-    case 'rain_roof': {
-      loopNoise('white', 2000, 'bandpass', 0.4);
-      const impacts = setInterval(() => {
+      // Boat: diesel chug at low RPM (slow pulses) + water slapping the hull.
+      loopNoise('brown', 400, 'lowpass', 0.6);
+      const chug = tone(70, 0.12);
+      lfoGain(chug.g, 1.1, 0.09); // slow diesel throb
+      const slap = () => {
         const g = ctx.createGain();
-        g.gain.value = rand(0.04, 0.12);
+        g.gain.value = rand(0.03, 0.08);
         const osc = ctx.createOscillator();
         osc.type = 'sine';
-        osc.frequency.value = rand(180, 420); // resonant roof surface
+        osc.frequency.value = rand(200, 350);
         osc.connect(g);
         g.connect(master);
         osc.start();
-        osc.stop(ctx.currentTime + 0.06);
+        osc.stop(ctx.currentTime + 0.12);
         sources.push(osc);
-      }, 200);
-      sources.push({ stop: () => clearInterval(impacts) });
+      };
+      const slapTimer = setInterval(() => { if (Math.random() < 0.6) slap(); }, 1400);
+      sources.push({ stop: () => clearInterval(slapTimer) });
       break;
     }
-    case 'quiet_night':
-      loopNoise('brown', 220, 'lowpass', 0.35);
+    case 'bus': {
+      // City bus: deep diesel idle + intermittent hydraulic DOOR hiss + rattle.
+      loopNoise('brown', 180, 'lowpass', 0.95);
+      tone(55, 0.1);
+      const doorHiss = () => {
+        const g = ctx.createGain();
+        g.gain.value = 0.12;
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer(1.2, 'white');
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 3000;
+        src.connect(hp);
+        hp.connect(g);
+        g.connect(master);
+        src.start();
+        src.stop(ctx.currentTime + 1.0);
+        sources.push(src);
+      };
+      const doorTimer = setInterval(() => {
+        if (Math.random() < 0.18) doorHiss();
+      }, 8000);
+      sources.push({ stop: () => clearInterval(doorTimer) });
       break;
+    }
+    case 'train': {
+      // Train: rhythmic WHEEL CLACK on rails (fast two-beat pattern) +
+      // continuous rail rumble — clearly rhythmic vs bus/boat/airplane.
+      loopNoise('brown', 300, 'lowpass', 0.9);
+      const clack = () => {
+        const g = ctx.createGain();
+        g.gain.value = rand(0.08, 0.16);
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer(0.05, 'white');
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = rand(600, 1200);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(master);
+        src.start();
+        sources.push(src);
+      };
+      // classic da-dum...da-dum two-beat every 1.6s
+      const beatTimer = setInterval(() => {
+        clack();
+        setTimeout(clack, 220);
+      }, 1600);
+      clack();
+      sources.push({ stop: () => clearInterval(beatTimer) });
+      break;
+    }
+    case 'rain_roof': {
+      // Rain on a hollow/metal ROOF: resonant low drumming (each drop pings
+      // the surface) + muted patter — distinctly heavier and tonal vs open-air Rain.
+      loopNoise('white', 1200, 'lowpass', 0.25); // muffled patter, no open-air hiss
+      const ping = () => {
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(rand(0.05, 0.14), ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + rand(0.08, 0.2)); // ringing decay
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        // resonant roof frequencies — LOWER and more tonal than Rain's droplets
+        osc.frequency.value = rand(120, 380);
+        osc.connect(g);
+        g.connect(master);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.22);
+        sources.push(osc);
+      };
+      const pingTimer = setInterval(() => {
+        const n = 1 + Math.floor(Math.random() * 2);
+        for (let k = 0; k < n; k++) ping();
+      }, 180);
+      ping();
+      sources.push({ stop: () => clearInterval(pingTimer) });
+      break;
+    }
+    case 'quiet_night': {
+      // Morning forest: soft air bed + songbird trills at random pitches.
+      loopNoise('brown', 500, 'lowpass', 0.3);
+      const songbird = () => {
+        const g = ctx.createGain();
+        g.gain.value = rand(0.02, 0.05);
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        const base = rand(2000, 4200);
+        // trill: quick up-down warble
+        osc.frequency.setValueAtTime(base, ctx.currentTime);
+        for (let k = 1; k <= 5; k++) {
+          osc.frequency.linearRampToValueAtTime(
+            base + rand(-300, 500),
+            ctx.currentTime + k * 0.06,
+          );
+        }
+        osc.connect(g);
+        g.connect(master);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.35);
+        sources.push(osc);
+      };
+      const songTimer = setInterval(() => {
+        if (Math.random() < 0.65) songbird();
+      }, 700);
+      songbird();
+      sources.push({ stop: () => clearInterval(songTimer) });
+      break;
+    }
     default:
       loopNoise('white', 8000, 'bandpass', 0.5);
   }
