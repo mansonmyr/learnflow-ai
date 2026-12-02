@@ -54,6 +54,7 @@ export function DraftPlanReview({
   output,
   preferences,
   weeklyWindows,
+  exceptions,
   onApprove,
   onReject,
   busy,
@@ -82,6 +83,7 @@ export function DraftPlanReview({
       draftBlocks,
       protectedBlocks,
       weeklyWindows,
+      exceptions,
       preferences,
     });
     if (!result.ok) {

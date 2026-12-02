@@ -8,7 +8,7 @@
  * All time math uses epoch ms + the learner's IANA timezone via Intl.
  */
 
-import type { StudyBlock, StudyPreferences, WeeklyAvailabilityWindow } from './studyPlanner';
+import type { AvailabilityException, StudyBlock, StudyPreferences, WeeklyAvailabilityWindow } from './studyPlanner';
 
 export interface DraftAdjustment {
   blockId: string;
@@ -22,6 +22,8 @@ export interface ValidationContext {
   /** Completed/locked blocks that must never move or be overlapped. */
   protectedBlocks: StudyBlock[];
   weeklyWindows: WeeklyAvailabilityWindow[];
+  /** Date-specific exceptions: blocked dates and custom one-off windows. */
+  exceptions: AvailabilityException[];
   preferences: StudyPreferences;
 }
 
@@ -84,25 +86,45 @@ export function validateAdjustment(
   }
   const newEnd = newStartUtc + newPlannedMinutes * 60_000;
 
-  // Within availability windows?
+  // Within availability? Date-specific exceptions take precedence over the
+  // weekly pattern: a BLOCKED date always refuses; a custom one-off window
+  // replaces the weekly windows for that date (B1).
   const tz = ctx.preferences.timezone;
-  const { minutes: startMin, weekday } = minutesOfDay(newStartUtc, tz);
+  const { minutes: startMin, weekday, localDate } = minutesOfDay(newStartUtc, tz);
   const { minutes: endMin } = minutesOfDay(newEnd - 1, tz); // inclusive last minute
   const sameDay = minutesOfDay(newStartUtc, tz).localDate === minutesOfDay(newEnd - 1, tz).localDate;
-  const windowHit = ctx.weeklyWindows.some((w) => {
-    if (!w.isActive || w.weekday !== weekday) return false;
+
+  const dayExceptions = ctx.exceptions.filter((x) => x.date === localDate);
+  const blocked = dayExceptions.find((x) => x.kind === 'blocked');
+  if (blocked) {
+    return {
+      ok: false,
+      reason: 'outside_availability',
+      message: `${localDate} is blocked in your availability (date-specific exception).`,
+    };
+  }
+
+  const inWindow = (w: { localStart: string; localEnd: string }) => {
     const [sh, sm] = w.localStart.split(':').map(Number);
     const [eh, em] = w.localEnd.split(':').map(Number);
     const wStart = sh * 60 + sm;
     const wEnd = eh * 60 + em;
-    if (sameDay) return startMin >= wStart && endMin <= wEnd;
-    return false; // midnight-crossing sessions are rejected for simplicity
-  });
+    return sameDay && startMin >= wStart && endMin <= wEnd;
+  };
+
+  let windowHit: boolean;
+  const custom = dayExceptions.filter((x): x is AvailabilityException & { kind: 'custom'; localStart: string; localEnd: string } => x.kind === 'custom');
+  if (custom.length > 0) {
+    // Custom windows REPLACE the weekly pattern on that date.
+    windowHit = custom.some((w) => inWindow(w));
+  } else {
+    windowHit = ctx.weeklyWindows.some((w) => w.isActive && w.weekday === weekday && inWindow(w));
+  }
   if (!windowHit) {
     return {
       ok: false,
       reason: 'outside_availability',
-      message: 'That time is outside your weekly availability windows.',
+      message: 'That time is outside your availability for that date.',
     };
   }
 
@@ -151,11 +173,11 @@ export function validateAdjustment(
   }
 
   // Daily cap for the destination day (all blocks on that local date).
-  const { localDate } = minutesOfDay(newStartUtc, tz);
+  const dayOfAdjustment = minutesOfDay(newStartUtc, tz).localDate;
   let dayMinutes = newPlannedMinutes;
   for (const b of ctx.draftBlocks) {
     if (b.id === blockId) continue;
-    if (minutesOfDay(Date.parse(b.startAt), tz).localDate === localDate) {
+    if (minutesOfDay(Date.parse(b.startAt), tz).localDate === dayOfAdjustment) {
       dayMinutes += b.plannedMinutes;
     }
   }
@@ -163,7 +185,7 @@ export function validateAdjustment(
     return {
       ok: false,
       reason: 'daily_cap',
-      message: `Daily cap exceeded (${dayMinutes} > ${ctx.preferences.maxDailyMinutes} min on ${localDate}).`,
+      message: `Daily cap exceeded (${dayMinutes} > ${ctx.preferences.maxDailyMinutes} min on ${dayOfAdjustment}).`,
     };
   }
 
