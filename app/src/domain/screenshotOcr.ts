@@ -21,6 +21,7 @@
  */
 
 import { createWorker, type Worker } from 'tesseract.js';
+import { TESSERACT_WORKER_OPTIONS, tesseractWorkerOptions } from '../lib/tesseractRuntime';
 
 export const SCREENSHOT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB per image
 export const SCREENSHOT_MAX_PIXELS = 30_000_000; // ~30 MP
@@ -188,7 +189,13 @@ export class OcrSession {
   private async ensureWorker(): Promise<Worker> {
     if (this.worker) return this.worker;
     if (!this.creating) {
-      this.creating = createWorker('eng');
+      // Self-hosted assets only (Phase 5B): worker/core/lang resolve to the
+      // deployed origin's /tesseract/ directory — never a CDN.
+      this.creating = createWorker(
+        TESSERACT_WORKER_OPTIONS.language,
+        1, // OEM.LSTM_ONLY — default engine mode
+        tesseractWorkerOptions(),
+      );
     }
     this.worker = await this.creating;
     return this.worker;
