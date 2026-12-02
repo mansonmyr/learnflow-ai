@@ -1725,3 +1725,16 @@ html[data-theme="light"] .btn-secondary {
   font-size: 0.88rem;
   text-align: center;
 }
+
+.focus-auto-stop-inputs {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.focus-auto-stop-inputs input {
+  width: 3.2rem;
+  text-align: center;
+}
+
+.focus-sound-icon { display: grid; place-items: center; }
+.focus-sound-icon svg { width: 26px; height: 26px; }

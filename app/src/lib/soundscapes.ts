@@ -18,17 +18,17 @@ export interface SoundscapeDef {
 }
 
 export const SOUNDSCAPES: SoundscapeDef[] = [
-  { id: 'bright', icon: '☀️', label: 'Summer', category: 'Noise', description: 'Bright warm high-frequency noise like a summer afternoon.' },
-  { id: 'dark', icon: '🚇', label: 'Subway', category: 'Noise', description: 'Deep rumbling low-frequency noise like an underground platform.' },
-  { id: 'ocean', icon: '🌊', label: 'Ocean', category: 'Nature', description: 'Big slow waves swelling and breaking on the shore.' },
-  { id: 'rain', icon: '🌧️', label: 'Rain', category: 'Rain & water', description: 'Steady open-air rainfall with droplets.' },
-  { id: 'stream', icon: '🏞️', label: 'Stream', category: 'Rain & water', description: 'A babbling brook bubbling over rocks.' },
-  { id: 'night', icon: '🦗', label: 'Night Forest', category: 'Nature', description: 'Crickets and a distant owl under dark trees.' },
-  { id: 'fire', icon: '🔥', label: 'Upbeat', category: 'Fire & ambience', description: 'Energetic lively crackling rhythm.' },
-  { id: 'babble', icon: '⚡', label: 'Hertz', category: 'Indoor environments', description: 'Steady high-frequency tonal hum.' },
-  { id: 'steam', icon: '♨️', label: 'Steam', category: 'Indoor environments', description: 'Broadband hiss with intermittent releases.' },
-  { id: 'rain_roof', icon: '🚗', label: 'Driving', category: 'Travel', description: 'Steady road hum with passing traffic whooshes.' },
-  { id: 'quiet_night', icon: '🌅', label: 'Morning Forest', category: 'Nature', description: 'Songbirds greeting the dawn over soft air.' },
+  { id: 'bright', icon: 'sun', label: 'Summer', category: 'Noise', description: 'Bright warm high-frequency noise like a summer afternoon.' },
+  { id: 'dark', icon: 'subway', label: 'Subway', category: 'Noise', description: 'Deep rumbling low-frequency noise like an underground platform.' },
+  { id: 'ocean', icon: 'waves', label: 'Ocean', category: 'Nature', description: 'Big slow waves swelling and breaking on the shore.' },
+  { id: 'rain', icon: 'rain', label: 'Rain', category: 'Rain & water', description: 'Steady open-air rainfall with droplets.' },
+  { id: 'stream', icon: 'stream', label: 'Stream', category: 'Rain & water', description: 'A babbling brook bubbling over rocks.' },
+  { id: 'night', icon: 'forest-night', label: 'Night Forest', category: 'Nature', description: 'Crickets and a distant owl under dark trees.' },
+  { id: 'fire', icon: 'flame', label: 'Upbeat', category: 'Fire & ambience', description: 'Energetic lively crackling rhythm.' },
+  { id: 'babble', icon: 'hertz', label: 'Hertz', category: 'Indoor environments', description: 'Steady high-frequency tonal hum.' },
+  { id: 'steam', icon: 'steam', label: 'Steam', category: 'Indoor environments', description: 'Broadband hiss with intermittent releases.' },
+  { id: 'rain_roof', icon: 'car', label: 'Driving', category: 'Travel', description: 'Steady road hum with passing traffic whooshes.' },
+  { id: 'quiet_night', icon: 'morning', label: 'Morning Forest', category: 'Nature', description: 'Songbirds greeting the dawn over soft air.' },
 ];
 
 export function soundscapeById(id: string): SoundscapeDef | undefined {

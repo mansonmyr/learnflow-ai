@@ -50,6 +50,7 @@ function fmt(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+import { soundscapeIconSvg } from '../lib/soundscapeIcons';
 import {
   SOUNDSCAPES,
   soundscapeById,
@@ -87,8 +88,10 @@ export default function FocusPage() {
   const [soundscapeId, setSoundscapeId] = useState('rain');
   const [volume, setVolume] = useState(0.35);
   const [muted, setMuted] = useState(false);
-  const [autoStopMinutes, setAutoStopMinutes] = useState('');
+  const [autoStop, setAutoStop] = useState({ h: '', m: '', s: '' });
   const autoStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [autoStopRemainingMs, setAutoStopRemainingMs] = useState<number | null>(null);
+  const autoStopDeadlineRef = useRef<number | null>(null);
   const audioRef = useRef<SoundscapeHandle | null>(null);
 
   const stateRef = useRef<PomodoroState | null>(null);
@@ -180,10 +183,10 @@ export default function FocusPage() {
 
   // Tick loop: re-render ~4x/sec; remaining time is timestamp-derived.
   useEffect(() => {
-    if (!state) return;
+    if (!state && autoStopRemainingMs === null) return;
     const t = setInterval(() => forceTick((n) => n + 1), 250);
     return () => clearInterval(t);
-  }, [state]);
+  }, [state, autoStopRemainingMs]);
 
   const persist = useCallback((s: PomodoroState | null) => {
     setState(s);
@@ -210,6 +213,32 @@ export default function FocusPage() {
     }
     if (handle) void handle.stop();
   }, []);
+
+  /** (Re)schedule the auto-stop countdown from the current h/m/s inputs.
+   *  Starts counting the moment the values are keyed in, per the directive. */
+  const scheduleAutoStop = useCallback(() => {
+    if (autoStopTimerRef.current) {
+      clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
+    const totalMs =
+      (Number(autoStop.h) || 0) * 3_600_000 +
+      (Number(autoStop.m) || 0) * 60_000 +
+      (Number(autoStop.s) || 0) * 1000;
+    if (totalMs <= 0 || !soundOn) {
+      autoStopDeadlineRef.current = null;
+      setAutoStopRemainingMs(null);
+      return;
+    }
+    autoStopDeadlineRef.current = Date.now() + totalMs;
+    setAutoStopRemainingMs(totalMs);
+    autoStopTimerRef.current = setTimeout(() => {
+      stopAudio();
+      autoStopDeadlineRef.current = null;
+      setAutoStopRemainingMs(null);
+      setCompletionNotice('Background sound auto-stopped — countdown reached zero.');
+    }, totalMs);
+  }, [autoStop.h, autoStop.m, autoStop.s, soundOn, stopAudio]);
 
   // Unmount: stop audio, persist state
   useEffect(() => {
@@ -325,13 +354,20 @@ export default function FocusPage() {
       const handle = startSoundscape(soundscapeId, muted ? 0 : volume);
       audioRef.current = handle;
       setSoundOn(true);
-      const mins = Number(autoStopMinutes);
-      if (Number.isFinite(mins) && mins > 0) {
+      const totalMs =
+        (Number(autoStop.h) || 0) * 3_600_000 +
+        (Number(autoStop.m) || 0) * 60_000 +
+        (Number(autoStop.s) || 0) * 1000;
+      if (totalMs > 0) {
         if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
+        autoStopDeadlineRef.current = Date.now() + totalMs;
+        setAutoStopRemainingMs(totalMs);
         autoStopTimerRef.current = setTimeout(() => {
           stopAudio();
-          setCompletionNotice(`Background sound auto-stopped after ${mins} minute(s).`);
-        }, mins * 60_000);
+          autoStopDeadlineRef.current = null;
+          setAutoStopRemainingMs(null);
+          setCompletionNotice('Background sound auto-stopped — countdown reached zero.');
+        }, totalMs);
       }
     } catch {
       setError('Audio could not start in this browser.');
@@ -341,6 +377,21 @@ export default function FocusPage() {
   useEffect(() => {
     audioRef.current?.setVolume(muted ? 0 : volume);
   }, [volume, muted]);
+
+  // Auto-stop follows the sound state: keyed-in values start the countdown
+  // immediately (playing) or arm it for when playback begins.
+  useEffect(() => {
+    if (soundOn) scheduleAutoStop();
+    else {
+      if (autoStopTimerRef.current) {
+        clearTimeout(autoStopTimerRef.current);
+        autoStopTimerRef.current = null;
+      }
+      autoStopDeadlineRef.current = null;
+      setAutoStopRemainingMs(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [soundOn, autoStop.h, autoStop.m, autoStop.s]);
 
   useEffect(() => {
     // Switching soundscape while playing: restart with the new scene
@@ -454,8 +505,8 @@ export default function FocusPage() {
             <label><input type="radio" name="preset" checked={preset === 'custom'} onChange={() => setPreset('custom')} /> Custom</label>
             {preset === 'custom' && (
               <span className="wizard-inline-actions">
-                <label>Focus <input type="number" min={5} max={120} value={customFocusMin} onChange={(e) => setCustomFocusMin(Math.max(5, Number(e.target.value) || 25))} /> min</label>
-                <label>Break <input type="number" min={1} max={30} value={customBreakMin} onChange={(e) => setCustomBreakMin(Math.max(1, Number(e.target.value) || 5))} /> min</label>
+                <label>Focus <input type="number" min={1} max={120} value={customFocusMin} onChange={(e) => setCustomFocusMin(Math.max(1, Number(e.target.value) || 1))} /> min</label>
+                <label>Break <input type="number" min={1} max={30} value={customBreakMin} onChange={(e) => setCustomBreakMin(Math.max(1, Number(e.target.value) || 1))} /> min</label>
               </span>
             )}
           </fieldset>
@@ -479,7 +530,11 @@ export default function FocusPage() {
                   className={`focus-sound-icon-btn${soundscapeId === sc.id ? ' focus-sound-selected' : ''}`}
                   onClick={() => setSoundscapeId(sc.id)}
                 >
-                  <span className="focus-sound-icon" aria-hidden="true">{sc.icon}</span>
+                  <span
+                    className="focus-sound-icon"
+                    aria-hidden="true"
+                    dangerouslySetInnerHTML={{ __html: soundscapeIconSvg(sc) }}
+                  />
                 </button>
               ))}
             </div>
@@ -505,20 +560,42 @@ export default function FocusPage() {
                 />
               </label>
               <label className="field focus-auto-stop">
-                Auto-stop (min)
-                <input
-                  type="number"
-                  min={1}
-                  max={240}
-                  placeholder="off"
-                  value={autoStopMinutes}
-                  onChange={(e) => setAutoStopMinutes(e.target.value === '' ? '' : String(Math.max(1, Number(e.target.value) || 1)))}
-                  aria-label="Auto-stop background sound after minutes"
-                />
+                Auto-stop (hh mm ss)
+                <span className="focus-auto-stop-inputs">
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    placeholder="h"
+                    value={autoStop.h}
+                    onChange={(e) => setAutoStop((p) => ({ ...p, h: e.target.value }))}
+                    aria-label="Auto-stop hours"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    placeholder="m"
+                    value={autoStop.m}
+                    onChange={(e) => setAutoStop((p) => ({ ...p, m: e.target.value }))}
+                    aria-label="Auto-stop minutes"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    placeholder="s"
+                    value={autoStop.s}
+                    onChange={(e) => setAutoStop((p) => ({ ...p, s: e.target.value }))}
+                    aria-label="Auto-stop seconds"
+                  />
+                </span>
               </label>
             </div>
-            <p className="muted">
-              All soundscapes are generated locally in your browser — nothing is streamed, downloaded or recorded.
+            <p className="muted focus-auto-stop-countdown" aria-live="off">
+              {autoStopRemainingMs !== null
+                ? `Auto-stop countdown: ${fmt(autoStopRemainingMs)} remaining`
+                : 'All soundscapes are generated locally in your browser — nothing is streamed, downloaded or recorded.'}
             </p>
           </div>
 
