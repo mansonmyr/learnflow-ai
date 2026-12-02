@@ -121,13 +121,20 @@ export default function FocusPage() {
 
   const runSync = useCallback(async () => {
     if (!user) return;
-    const { synced } = await syncPending(async (session) => saveFocusSession(user.uid, session));
+    const { synced, timedOut } = await syncPending(
+      user.uid,
+      async (session) => saveFocusSession(user.uid, session),
+    );
     if (synced.length > 0) {
       const loaded = await loadFocusSessions(user.uid);
       setSessions(loaded);
       setSyncNotice(`${synced.length} session record(s) synced to the cloud.`);
+    } else if (timedOut.length > 0) {
+      setSyncNotice(
+        `${timedOut.length} session record(s) are saved locally — cloud confirmation not received yet. They will retry automatically.`,
+      );
     }
-    setOutbox(await listEntries());
+    setOutbox(await listEntries(user.uid));
   }, [user]);
 
   const recordSession = useCallback((s: PomodoroState, status: 'completed' | 'abandoned', actualMinutes: number): Promise<void> => {
@@ -143,17 +150,19 @@ export default function FocusPage() {
       actualMinutes,
       status,
     };
-    return enqueueSession(session).then(() => runSync());
+    return enqueueSession(session, user.uid).then(() => runSync());
   }, [user, runSync]);
 
-  // Restore a persisted active session (refresh survival)
+  // Restore a persisted active session (refresh survival) — only the
+  // CURRENT user's timer and outbox entries (Phase 5D A1/A2).
   useEffect(() => {
-    const restored = loadPersistedState();
+    if (!user) return;
+    const restored = loadPersistedState(user.uid);
     if (restored) setState(restored);
-    // Outbox: pending records survive refresh; retry on load
-    void listEntries().then(setOutbox);
+    // Outbox: pending records survive refresh; retry on load (owner-scoped)
+    void listEntries(user.uid).then(setOutbox);
     void runSync();
-  }, [runSync]);
+  }, [runSync, user]);
 
   // Retry sync when back online or the tab becomes visible again
   useEffect(() => {
@@ -178,8 +187,8 @@ export default function FocusPage() {
 
   const persist = useCallback((s: PomodoroState | null) => {
     setState(s);
-    persistState(s);
-  }, []);
+    if (user) persistState(s, user.uid);
+  }, [user]);
 
   const handleDeleteSession = useCallback(async (id: string) => {
     if (!user) return;
@@ -209,7 +218,7 @@ export default function FocusPage() {
       audioRef.current = null;
       if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
       if (handle) void handle.stop();
-      persistState(stateRef.current);
+      if (user) persistState(stateRef.current, user.uid);
     };
   }, []);
 

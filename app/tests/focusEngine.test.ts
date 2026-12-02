@@ -97,21 +97,28 @@ describe('cycle logic', () => {
 
 describe('persistence', () => {
   it('round-trips state through localStorage; survives refresh simulation', () => {
-    persistState(focusState({ startedAt: T0, pausedAt: T0 + 1000 }));
-    const restored = loadPersistedState();
+    persistState(focusState({ startedAt: T0, pausedAt: T0 + 1000 }), 'user-a');
+    const restored = loadPersistedState('user-a');
     expect(restored).not.toBeNull();
     expect(restored!.startedAt).toBe(T0);
     expect(restored!.pausedAt).toBe(T0 + 1000);
     // Remaining is identical after "refresh"
     expect(remainingMs(restored!, T0 + 60_000)).toBe(remainingMs(focusState({ startedAt: T0, pausedAt: T0 + 1000 }), T0 + 60_000));
-    persistState(null);
-    expect(loadPersistedState()).toBeNull();
+    persistState(null, 'user-a');
+    expect(loadPersistedState('user-a')).toBeNull();
+  });
+
+  it('A2: a timer is user-scoped — user B never restores user A\'s session', () => {
+    persistState(focusState({ startedAt: T0 }), 'user-a');
+    expect(loadPersistedState('user-b')).toBeNull(); // B sees nothing
+    expect(loadPersistedState('user-a')?.startedAt).toBe(T0); // A still recovers
+    persistState(null, 'user-a');
   });
 
   it('ignores corrupt storage', () => {
-    localStorage.setItem('learnflow-focus-state', '{not json');
-    expect(loadPersistedState()).toBeNull();
-    localStorage.removeItem('learnflow-focus-state');
+    localStorage.setItem('learnflow-focus-state:user-a', '{not json');
+    expect(loadPersistedState('user-a')).toBeNull();
+    localStorage.removeItem('learnflow-focus-state:user-a');
   });
 });
 

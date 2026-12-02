@@ -119,20 +119,23 @@ export function nextSegment(state: PomodoroState, customLongBreakMin: number | n
 
 // ---------------------------------------------------------------- persistence
 
-const STORAGE_KEY = 'learnflow-focus-state';
+// User-scoped: an active timer is bound to its originating UID so a
+// different account signing in never restores someone else's session.
+const storageKeyFor = (uid: string) => `learnflow-focus-state:${uid}`;
 
-export function persistState(state: PomodoroState | null): void {
+
+export function persistState(state: PomodoroState | null, uid: string): void {
   try {
-    if (state === null) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (state === null) localStorage.removeItem(storageKeyFor(uid));
+    else localStorage.setItem(storageKeyFor(uid), JSON.stringify(state));
   } catch {
     // storage unavailable — timer still works in-memory
   }
 }
 
-export function loadPersistedState(): PomodoroState | null {
+export function loadPersistedState(uid: string): PomodoroState | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKeyFor(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PomodoroState;
     if (typeof parsed.startedAt !== 'number' || typeof parsed.plannedMs !== 'number') return null;

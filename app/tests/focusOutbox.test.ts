@@ -33,13 +33,13 @@ function session(id: string, actualMinutes = 25): StoredFocusSession {
 
 describe('focus outbox', () => {
   it('enqueues a session as local_pending', async () => {
-    await enqueueSession(session('s1'));
+    await enqueueSession(session('s1'), 'user-a');
     const entry = await getSessionEntry('s1');
     expect(entry?.status).toBe('local_pending');
   });
 
   it('re-enqueue keeps the same id (idempotent, no duplicate)', async () => {
-    await enqueueSession(session('s1'));
+    await enqueueSession(session('s1'), 'user-a');
     await enqueueSession(session('s1', 20));
     const all = await listEntries();
     expect(all).toHaveLength(1);
@@ -47,9 +47,9 @@ describe('focus outbox', () => {
   });
 
   it('successful sync removes the entry and reports the id once', async () => {
-    await enqueueSession(session('s1'));
+    await enqueueSession(session('s1'), 'user-a');
     const saves: string[] = [];
-    const { synced } = await syncPending(async (s) => {
+    const { synced } = await syncPending('user-a', async (s) => {
       saves.push(s.id);
     });
     expect(synced).toEqual(['s1']);
@@ -58,9 +58,9 @@ describe('focus outbox', () => {
   });
 
   it('failed sync marks sync_failed and retries later', async () => {
-    await enqueueSession(session('s2'));
+    await enqueueSession(session('s2'), 'user-a');
     let attempts = 0;
-    await syncPending(async () => {
+    await syncPending('user-a', async () => {
       attempts += 1;
       throw new Error('network down');
     });
@@ -68,7 +68,7 @@ describe('focus outbox', () => {
     expect(entry?.status).toBe('sync_failed');
     expect(entry?.lastError).toContain('network down');
     // retry succeeds
-    const { synced } = await syncPending(async () => {
+    const { synced } = await syncPending('user-a', async () => {
       attempts += 1;
     });
     expect(synced).toEqual(['s2']);
@@ -77,12 +77,12 @@ describe('focus outbox', () => {
   });
 
   it('stops retrying after max attempts and reports failure', async () => {
-    await enqueueSession(session('s3'));
+    await enqueueSession(session('s3'), 'user-a');
     // exhaust attempts
     for (let i = 0; i < 10; i++) {
       await updateStatus('s3', 'sync_failed', 'still down');
     }
-    const { synced, failed } = await syncPending(async () => {});
+    const { synced, failed } = await syncPending('user-a', async () => {});
     expect(synced).toHaveLength(0);
     expect(failed).toContain('s3');
     const entry = await getSessionEntry('s3');
@@ -91,11 +91,41 @@ describe('focus outbox', () => {
     expect(entry?.session.id).toBe('s3');
   });
 
+  it('A1: user B never sees or syncs user A\'s pending records', async () => {
+    await enqueueSession(session('sa'), 'user-a');
+    // User B's listing excludes A's entry
+    const bList = await listEntries('user-b');
+    expect(bList).toHaveLength(0);
+    // User B's sync pass processes nothing of A's
+    const bResult = await syncPending('user-b', async () => { throw new Error('must not be called'); });
+    expect(bResult.synced).toHaveLength(0);
+    expect(bResult.failed).toHaveLength(0);
+    // User A still sees and can sync their own record
+    const aResult = await syncPending('user-a', async () => {});
+    expect(aResult.synced).toEqual(['sa']);
+  });
+
+  it('A3: a write that never settles is timed out and retained locally (not labelled synced)', async () => {
+    await enqueueSession(session('slow'), 'user-a');
+    const result = await syncPending('user-a', () => new Promise<void>(() => { /* never settles */ }), {
+      writeTimeoutMs: 50,
+    });
+    expect(result.synced).toHaveLength(0);
+    expect(result.timedOut).toEqual(['slow']);
+    const entry = await getSessionEntry('slow');
+    expect(entry?.status).toBe('sync_failed');
+    expect(entry?.lastError).toContain('not received in time');
+    // Record retained for retry — and the retry stays idempotent
+    const retry = await syncPending('user-a', async () => {});
+    expect(retry.synced).toEqual(['slow']);
+    expect(await getSessionEntry('slow')).toBeUndefined();
+  });
+
   it('removeEntry clears a record', async () => {
-    await enqueueSession(session('s4'));
+    await enqueueSession(session('s4'), 'user-a');
     await removeEntry('s4');
     // s4 specifically is gone (other retained entries may exist by design)
     expect(await getSessionEntry('s4')).toBeUndefined();
-    expect((await listEntries()).some((e) => e.session.id === 's4')).toBe(false);
+    expect((await listEntries('user-a')).some((e) => e.session.id === 's4')).toBe(false);
   });
 });
