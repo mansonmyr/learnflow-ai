@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PlannerWizard, type WizardResult } from '../components/planner/PlannerWizard';
 import { DayTimeline } from '../components/planner/DayTimeline';
+import { ExportDialog } from '../components/planner/ExportDialog';
 import { ErrorMessage } from '../components/ui/ErrorMessage';
 import {
   computeInAppReminders,
@@ -60,10 +61,23 @@ export default function PlannerPage() {
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     getLocalDateInfo(Date.now(), defaultStudyPreferences().timezone).date,
   );
+  const weekStart = useMemo(() => {
+    const d = new Date(`${selectedDate}T12:00:00Z`);
+    const day = d.getUTCDay(); // 0=Sun
+    const monday = new Date(d);
+    monday.setUTCDate(d.getUTCDate() - ((day + 6) % 7));
+    return monday.toISOString().slice(0, 10);
+  }, [selectedDate]);
+  const weekEnd = useMemo(() => {
+    const d = new Date(`${weekStart}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 6);
+    return d.toISOString().slice(0, 10);
+  }, [weekStart]);
 
   // Draft previews (must be explicitly approved before writing)
   const [draftPlan, setDraftPlan] = useState<PlannerOutput | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [wizardPrefs, setWizardPrefs] = useState<StudyPreferences>(prefs);
   const [recoveryPreview, setRecoveryPreview] = useState<RecoveryPlanResult | null>(null);
 
@@ -426,6 +440,9 @@ export default function PlannerPage() {
           <Link to="/settings" className="btn btn-secondary">
             Availability &amp; Settings
           </Link>
+          <button type="button" className="btn btn-secondary" onClick={() => setExportOpen(true)}>
+            Export Calendar
+          </button>
           <button
             type="button"
             className="btn btn-primary"
@@ -763,6 +780,16 @@ export default function PlannerPage() {
           await deleteAvailabilityRecord(user.uid, id);
         }}
         busy={busy}
+      />
+
+      <ExportDialog
+        open={exportOpen}
+        blocks={blocks}
+        courses={[...new Map(blocks.map((b) => [b.courseId, { courseId: b.courseId, title: b.courseTitle ?? 'Course' }])).values()]}
+        defaultDate={selectedDate}
+        weekStart={weekStart}
+        weekEnd={weekEnd}
+        onClose={() => setExportOpen(false)}
       />
 
       {missedBlocksHistory.length > 0 && (
