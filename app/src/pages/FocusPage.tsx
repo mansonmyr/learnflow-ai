@@ -24,9 +24,6 @@ import {
   remainingMs,
   resume as resumeSegment,
   startSegment,
-  startAudio,
-  type AudioHandle,
-  type NoiseKind,
   type PomodoroState,
   type SessionKind,
 } from '../lib/focusEngine';
@@ -51,12 +48,14 @@ function fmt(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-const NOISES: { kind: NoiseKind; label: string }[] = [
-  { kind: 'white', label: 'White noise' },
-  { kind: 'pink', label: 'Pink noise' },
-  { kind: 'brown', label: 'Brown noise' },
-  { kind: 'ambient', label: 'Ambient tone' },
-];
+import {
+  SOUNDSCAPES,
+  soundscapeCategories,
+  startSoundscape,
+  type SoundscapeHandle,
+} from '../lib/soundscapes';
+
+const SOUND_CATEGORIES = soundscapeCategories();
 
 const KIND_LABELS: Record<SessionKind, string> = {
   focus: 'Focus',
@@ -85,10 +84,10 @@ export default function FocusPage() {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const [soundOn, setSoundOn] = useState(false);
-  const [noiseKind, setNoiseKind] = useState<NoiseKind>('pink');
+  const [soundscapeId, setSoundscapeId] = useState('rain');
   const [volume, setVolume] = useState(0.35);
   const [muted, setMuted] = useState(false);
-  const audioRef = useRef<AudioHandle | null>(null);
+  const audioRef = useRef<SoundscapeHandle | null>(null);
   const [soundOpen, setSoundOpen] = useState(false);
 
   const stateRef = useRef<PomodoroState | null>(null);
@@ -296,7 +295,7 @@ export default function FocusPage() {
       return;
     }
     try {
-      const handle = startAudio(noiseKind, muted ? 0 : volume);
+      const handle = startSoundscape(soundscapeId, muted ? 0 : volume);
       audioRef.current = handle;
       setSoundOn(true);
     } catch {
@@ -309,14 +308,14 @@ export default function FocusPage() {
   }, [volume, muted]);
 
   useEffect(() => {
-    // Switching noise kind while playing: restart with new colour
+    // Switching soundscape while playing: restart with the new scene
     if (!soundOn) return;
     const old = audioRef.current;
     audioRef.current = null;
     if (old) void old.stop();
     (async () => {
       try {
-        const handle = startAudio(noiseKind, muted ? 0 : volume);
+        const handle = startSoundscape(soundscapeId, muted ? 0 : volume);
         audioRef.current = handle;
       } catch {
         setSoundOn(false);
@@ -324,7 +323,7 @@ export default function FocusPage() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noiseKind]);
+  }, [soundscapeId]);
 
   const remaining = state ? remainingMs(state, Date.now()) : focusMinutes * 60_000;
   const progress = state ? 1 - remaining / state.plannedMs : 0;
@@ -438,16 +437,21 @@ export default function FocusPage() {
           </button>
           {soundOpen && (
             <div className="focus-sound">
-              {NOISES.map((n) => (
-                <label key={n.kind}>
-                  <input
-                    type="radio"
-                    name="noise"
-                    checked={noiseKind === n.kind}
-                    onChange={() => setNoiseKind(n.kind)}
-                  />
-                  {n.label}
-                </label>
+              {SOUND_CATEGORIES.map((cat) => (
+                <div key={cat} className="focus-sound-category">
+                  <strong>{cat}</strong>
+                  {SOUNDSCAPES.filter((sc) => sc.category === cat).map((sc) => (
+                    <label key={sc.id}>
+                      <input
+                        type="radio"
+                        name="soundscape"
+                        checked={soundscapeId === sc.id}
+                        onChange={() => setSoundscapeId(sc.id)}
+                      />
+                      {sc.label}
+                    </label>
+                  ))}
+                </div>
               ))}
               <div className="wizard-inline-actions">
                 <button type="button" className="btn btn-secondary" onClick={() => void toggleSound()}>
@@ -467,7 +471,9 @@ export default function FocusPage() {
                   onChange={(e) => setVolume(Number(e.target.value) / 100)}
                 />
               </label>
-              <p className="muted">Generated locally — nothing is streamed or downloaded.</p>
+              <p className="muted">
+                All 16 soundscapes are generated locally in your browser — nothing is streamed, downloaded or recorded.
+              </p>
             </div>
           )}
 
