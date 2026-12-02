@@ -36,6 +36,10 @@ export type StoredCourse = {
   sourceType: CourseDraft['sourceType'] | 'ai_proposed';
   sourceUrl: string | null;
   sourceDocumentName: string | null;
+  sourceAuthor?: string | null;
+  sourceLicense?: string | null;
+  sourceAttribution?: string | null;
+  githubMetadata?: CourseDraft['githubMetadata'];
   importStatus: 'draft' | 'confirmed';
   createdAt: unknown;
   updatedAt: unknown;
@@ -59,6 +63,7 @@ export type StoredTask = {
   estimatedMinutes: number | null;
   dueDate: string | null;
   sourcePage: number | null;
+  sourceUrl?: string | null;
   completedMinutes: number;
   status: 'not_started' | 'in_progress' | 'completed';
   priority: 'low' | 'normal' | 'high';
@@ -103,6 +108,10 @@ export async function saveCourse(
     sourceType: draft.sourceType,
     sourceUrl: draft.sourceUrl,
     sourceDocumentName: draft.sourceDocumentName,
+    sourceAuthor: draft.sourceAuthor?.value ?? null,
+    sourceLicense: draft.sourceLicense ?? null,
+    sourceAttribution: draft.sourceAttribution ?? null,
+    githubMetadata: draft.githubMetadata ?? null,
     schemaVersion: draft.schemaVersion,
     importStatus: confirm ? 'confirmed' : 'draft',
     updatedAt: serverTimestamp(),
@@ -165,6 +174,7 @@ export async function saveCourse(
           estimatedMinutes: task.estimatedMinutes.value,
           dueDate: task.dueDate.value,
           sourcePage: task.sourcePage,
+          sourceUrl: task.sourceUrl ?? null,
           completedMinutes: task.completedMinutes,
           status: task.completedMinutes > 0 ? 'in_progress' : 'not_started',
           priority: 'normal',

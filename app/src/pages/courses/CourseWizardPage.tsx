@@ -16,6 +16,7 @@ import {
   validateStep,
 } from '../../domain/wizardSteps';
 import { recogniseCourseUrl, type RecognitionResult } from '../../domain/providerRecognition';
+import { importGitHubRepository } from '../../domain/githubImporter';
 import { readCoursePage, type ReaderResult } from '../../services/courseUrlReader';
 import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
@@ -76,9 +77,9 @@ export default function CourseWizardPage() {
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
 
   const [pasteText, setPasteText] = useState('');
-  const [sourceMethod, setSourceMethod] = useState<'manual' | 'paste' | 'pdf' | 'url' | null>(
-    sourceParam === 'manual' || sourceParam === 'pasted_text' || sourceParam === 'pdf' || sourceParam === 'url_reference'
-      ? (sourceParam === 'pasted_text' ? 'paste' : sourceParam === 'url_reference' ? 'url' : sourceParam === 'pdf' ? 'pdf' : 'manual')
+  const [sourceMethod, setSourceMethod] = useState<'manual' | 'paste' | 'pdf' | 'url' | 'github' | null>(
+    sourceParam === 'manual' || sourceParam === 'pasted_text' || sourceParam === 'pdf' || sourceParam === 'url_reference' || sourceParam === 'github'
+      ? (sourceParam === 'pasted_text' ? 'paste' : sourceParam === 'url_reference' ? 'url' : sourceParam === 'pdf' ? 'pdf' : sourceParam === 'github' ? 'github' : 'manual')
       : null,
   );
 
@@ -129,6 +130,18 @@ export default function CourseWizardPage() {
       setAiText(text);
       setAiState('offer');
       setStep(1);
+    } else if (sourceParam === 'github') {
+      const rawGh = sessionStorage.getItem('learnflow-intake-github-draft');
+      if (rawGh) {
+        try {
+          const parsedGh = validateCourseDraft(JSON.parse(rawGh));
+          setDraft(parsedGh);
+          setSourceChosen(true);
+          setStep(1);
+        } catch {
+          // fall back to stage 0 if malformed
+        }
+      }
     } else if (sourceParam === 'manual') {
       setStep(1);
     }
@@ -149,7 +162,7 @@ export default function CourseWizardPage() {
       setDraft((d) =>
         validateCourseDraft({
           ...d,
-          [key]: { value, provenance: 'user_entered' },
+          [key as string]: { value, provenance: 'user_entered' },
           schemaVersion: SCHEMA_VERSION,
         }),
       );
@@ -197,6 +210,7 @@ export default function CourseWizardPage() {
       sessionStorage.removeItem('learnflow-intake-doc-name');
       sessionStorage.removeItem('learnflow-intake-pages');
       sessionStorage.removeItem('learnflow-intake-url');
+      sessionStorage.removeItem('learnflow-intake-github-draft');
       navigate(`/courses/${id}`, { replace: true });
     } catch (error) {
       setSaveState('error');
@@ -365,6 +379,11 @@ export default function CourseWizardPage() {
                 }
                 setStep(1);
               }}
+              onGitHubImported={(ghDraft) => {
+                setDraft(ghDraft);
+                setSourceChosen(true);
+                setStep(1);
+              }}
             />
           )}
 
@@ -501,8 +520,8 @@ function Stepper({ step, onJump }: { step: number; onJump: (target: number) => v
 // ------------------------------------------------------------ Stage 1: Source
 
 type SourceStageProps = {
-  method: 'manual' | 'paste' | 'pdf' | 'url' | null;
-  setMethod: (m: 'manual' | 'paste' | 'pdf' | 'url') => void;
+  method: 'manual' | 'paste' | 'pdf' | 'url' | 'github' | null;
+  setMethod: (m: 'manual' | 'paste' | 'pdf' | 'url' | 'github') => void;
   pasteText: string;
   setPasteText: (t: string) => void;
   onPasteContinue: () => void;
@@ -519,6 +538,7 @@ type SourceStageProps = {
   onReadPage: () => void;
   clearReader: () => void;
   onUrlSaved: (normalized: string, provider?: string) => void;
+  onGitHubImported: (draft: CourseDraft) => void;
 };
 
 function SourceStage(props: SourceStageProps) {
@@ -527,10 +547,36 @@ function SourceStage(props: SourceStageProps) {
     pdfResult, setPdfResult, onPdfExtracted,
     urlInput, setUrlInput, recognition, setRecognition, onUrlSaved,
     readerResult, readerStage, readerBusy, onReadPage, clearReader,
+    onGitHubImported,
   } = props;
 
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
+  const [ghUrl, setGhUrl] = useState('');
+  const [ghBranch, setGhBranch] = useState('');
+  const [ghBusy, setGhBusy] = useState(false);
+  const [ghStage, setGhStage] = useState('');
+  const [ghError, setGhError] = useState<string | null>(null);
+
+  const handleGitHubImport = async () => {
+    const trimmed = ghUrl.trim();
+    if (!trimmed || ghBusy) return;
+    setGhBusy(true);
+    setGhError(null);
+    setGhStage('Connecting to GitHub…');
+    try {
+      const ghDraft = await importGitHubRepository(trimmed, {
+        branch: ghBranch.trim() || undefined,
+        onStage: (s) => setGhStage(s),
+      });
+      onGitHubImported(ghDraft);
+    } catch (err) {
+      setGhError(err instanceof Error ? err.message : 'GitHub repository import failed.');
+    } finally {
+      setGhBusy(false);
+      setGhStage('');
+    }
+  };
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -605,6 +651,15 @@ function SourceStage(props: SourceStageProps) {
           <span className="intake-icon" aria-hidden="true">⇗</span>
           <h3>Enter a URL</h3>
           <p>Keep a course link as a reference.</p>
+        </button>
+        <button
+          type="button"
+          className={`intake-option glass-controls${method === 'github' ? ' intake-option-active' : ''}`}
+          onClick={() => setMethod('github')}
+        >
+          <span className="intake-icon" aria-hidden="true">⌥</span>
+          <h3>GitHub repository</h3>
+          <p>Import modules &amp; lessons from a public repo.</p>
         </button>
       </div>
 
@@ -682,6 +737,52 @@ function SourceStage(props: SourceStageProps) {
           setPasteText={setPasteText}
           onPasteContinue={onPasteContinue}
         />
+      )}
+
+      {method === 'github' && (
+        <div className="source-panel">
+          <div className="field">
+            <label htmlFor="wizard-gh-url" className="field-label">Public GitHub repository URL</label>
+            <input
+              id="wizard-gh-url"
+              type="url"
+              placeholder="https://github.com/huggingface/mcp-course"
+              value={ghUrl}
+              onChange={(e) => {
+                setGhUrl(e.target.value);
+                setGhError(null);
+              }}
+              disabled={ghBusy}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="wizard-gh-branch" className="field-label">Branch (optional)</label>
+            <input
+              id="wizard-gh-branch"
+              type="text"
+              placeholder="Default branch"
+              value={ghBranch}
+              onChange={(e) => setGhBranch(e.target.value)}
+              disabled={ghBusy}
+            />
+          </div>
+          {ghBusy && (
+            <div className="state" role="status" aria-live="polite">
+              {ghStage || 'Importing from GitHub…'}
+            </div>
+          )}
+          {ghError && <ErrorMessage title="GitHub import failed" message={ghError} onRetry={() => setGhError(null)} />}
+          <div className="wizard-inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={ghUrl.trim().length === 0 || ghBusy}
+              onClick={handleGitHubImport}
+            >
+              {ghBusy ? 'Importing…' : 'Import repository'}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1694,6 +1795,41 @@ function ReviewStage({
         </dl>
       </div>
 
+      {draft.githubMetadata && (
+        <div className="glass-inner review-section">
+          <div className="review-section-header">
+            <h3>GitHub Source &amp; Attribution</h3>
+          </div>
+          <dl className="review-list">
+            <div className="review-row">
+              <dt>Repository</dt>
+              <dd>{draft.githubMetadata.owner}/{draft.githubMetadata.repo}</dd>
+            </div>
+            <div className="review-row">
+              <dt>Branch &amp; Commit</dt>
+              <dd>{draft.githubMetadata.branch} @ <code>{draft.githubMetadata.commitSha.slice(0, 7)}</code></dd>
+            </div>
+            <div className="review-row">
+              <dt>Licence</dt>
+              <dd>{draft.sourceLicense ?? 'Not stated'}</dd>
+            </div>
+            {draft.sourceAttribution && (
+              <div className="review-row">
+                <dt>Attribution</dt>
+                <dd>{draft.sourceAttribution}</dd>
+              </div>
+            )}
+          </dl>
+          {draft.assumptions.length > 0 && (
+            <div className="state state-notice" role="status">
+              {draft.assumptions.map((w, idx) => (
+                <p key={idx}>{w}</p>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {mode === 'edit' && (
         <p className="muted">Saving applies your changes to the existing course — no duplicate records are created.</p>
       )}
@@ -1823,9 +1959,11 @@ function rebuildDraft(data: {
     endDate: string | null; targetCompletionDate: string | null; assessmentDeadline: string | null;
     estimatedTotalMinutes: number | null; weeklyWorkloadMinutes: number | null;
     sourceType: string; sourceUrl: string | null; sourceDocumentName: string | null;
+    sourceAuthor?: string | null; sourceLicense?: string | null; sourceAttribution?: string | null;
+    githubMetadata?: CourseDraft['githubMetadata'];
   };
   modules: { id: string; title: string; description: string | null; estimatedMinutes: number | null }[];
-  tasks: { id: string; moduleId: string | null; title: string; estimatedMinutes: number | null; dueDate: string | null; sourcePage: number | null; completedMinutes: number }[];
+  tasks: { id: string; moduleId: string | null; title: string; estimatedMinutes: number | null; dueDate: string | null; sourcePage: number | null; sourceUrl?: string | null; completedMinutes: number }[];
 }): CourseDraft {
   const base = emptyManualDraft();
   const user = 'user_entered' as const;
@@ -1834,6 +1972,10 @@ function rebuildDraft(data: {
     sourceType: (data.course.sourceType as CourseDraft['sourceType']) ?? 'manual',
     sourceUrl: data.course.sourceUrl,
     sourceDocumentName: data.course.sourceDocumentName,
+    sourceAuthor: data.course.sourceAuthor ? { value: data.course.sourceAuthor, provenance: 'source_stated' } : base.sourceAuthor,
+    sourceLicense: data.course.sourceLicense ?? null,
+    sourceAttribution: data.course.sourceAttribution ?? null,
+    githubMetadata: data.course.githubMetadata ?? null,
     title: { value: data.course.title, provenance: user },
     provider: { value: data.course.provider, provenance: user },
     description: { value: data.course.description, provenance: user },
@@ -1861,6 +2003,7 @@ function rebuildDraft(data: {
           estimatedMinutes: { value: t.estimatedMinutes, provenance: user },
           dueDate: { value: t.dueDate, provenance: user },
           sourcePage: t.sourcePage,
+          sourceUrl: t.sourceUrl ?? null,
           completedMinutes: t.completedMinutes,
         })),
     })),

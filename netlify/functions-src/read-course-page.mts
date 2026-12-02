@@ -44,6 +44,10 @@ import {
   adapterFor,
   type UnifiedCourseMetadata,
 } from './providerConnectors';
+import {
+  extractWithFirecrawl,
+  extractWithLlmScraper,
+} from './scraperAdapters';
 
 // ---------------------------------------------------------------- constants
 
@@ -796,14 +800,65 @@ export default async function handler(request: Request): Promise<Response> {
     });
   }
 
-  // 7. Retrieve.
+  // 7. Retrieve: try Firecrawl first when configured (primary engine for
+  // permitted pages, including JS-rendered pages); fall back cleanly to
+  // built-in SSRF-hardened GET + HTML/JSON-LD extraction.
+  const firecrawlResult = await extractWithFirecrawl(url.toString());
+  if (firecrawlResult.ok && (firecrawlResult.title || firecrawlResult.description)) {
+    const fcSyllabusFound =
+      firecrawlResult.modules.length >= 1 || firecrawlResult.lessons.length >= 2;
+    const fcResponse: ReaderResponse = {
+      ok: true,
+      outcome: fcSyllabusFound ? 'success' : 'no_syllabus',
+      message: fcSyllabusFound
+        ? 'Course page retrieved via Firecrawl. Course information is ready for review.'
+        : 'Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.',
+      url: url.toString(),
+      content: {
+        title: { value: firecrawlResult.title, provenance: 'permitted_public_metadata' },
+        description: { value: firecrawlResult.description, provenance: 'permitted_public_metadata' },
+        instructors: { value: [], provenance: 'unverified' },
+        institution: { value: firecrawlResult.provider, provenance: 'permitted_public_metadata' },
+        language: { value: firecrawlResult.language, provenance: 'permitted_public_metadata' },
+        durationMinutes: { value: null, provenance: 'unverified' },
+        learningObjectives: { value: [], provenance: 'unverified' },
+        modules: {
+          value: firecrawlResult.modules,
+          provenance: firecrawlResult.modules.length ? 'permitted_public_metadata' : 'unverified',
+        },
+        lessons: {
+          value: firecrawlResult.lessons,
+          provenance: firecrawlResult.lessons.length ? 'permitted_public_metadata' : 'unverified',
+        },
+        provider: firecrawlResult.provider,
+        hasStructuredData: firecrawlResult.hasStructuredData,
+        syllabusFound: fcSyllabusFound,
+        url: url.toString(),
+        retrievalMethod: 'firecrawl',
+        retrievalMechanism: 'public_page_reader',
+        retrievedAt: new Date().toISOString(),
+        aiProcessingPermitted: false,
+        dataUsePermission: 'unverified',
+        permissions: {
+          officialApiAuthorisation: 'unverified',
+          metadataStorage: 'unverified',
+          aiProcessing: 'unverified',
+          distribution: 'unverified',
+        },
+      },
+    };
+    setCached(key, fcResponse);
+    return json(fcResponse);
+  }
+
   const fetchResult = await safeGetWithRedirects(url);
   if (!fetchResult.ok) {
     // Error outcomes are NOT cached as permanent.
     return json({ ok: false, outcome: fetchResult.outcome, message: fetchResult.message, httpStatus: fetchResult.httpStatus });
   }
 
-  // 8. Extract.
+  // 8. Extract (deterministic HTML/JSON-LD, with optional LLM Scraper only
+  // when permitted and deterministic outline extraction found no syllabus).
   const extracted: ExtractedPageContent = extractPageContent(fetchResult.html);
   if (!extracted.title && !extracted.description) {
     const response: ReaderResponse = {
@@ -814,8 +869,26 @@ export default async function handler(request: Request): Promise<Response> {
     return json(response);
   }
 
-  const syllabusFound =
-    extracted.headings.filter((h: string) => COURSE_SYLLABUS_MARKERS.test(h)).length >= 2;
+  let modulesList = extracted.headings.filter((h: string) => COURSE_SYLLABUS_MARKERS.test(h));
+  let lessonsList = extracted.headings.filter((h: string) => !COURSE_SYLLABUS_MARKERS.test(h));
+  let syllabusFound = modulesList.length >= 2;
+  let retrievalMethod = 'public_page_reader';
+
+  // LLM Scraper is only invoked when deterministic extraction found no
+  // syllabus AND source permissions allow AI processing.
+  if (!syllabusFound) {
+    const llmResult = await extractWithLlmScraper({
+      url: fetchResult.finalUrl,
+      content: `${extracted.title ?? ''}\n${extracted.description ?? ''}\n${extracted.headings.join('\n')}`,
+      aiProcessingPermitted: false,
+    });
+    if (llmResult.ok && (llmResult.modules.length > 0 || llmResult.lessons.length > 0)) {
+      modulesList = llmResult.modules;
+      lessonsList = llmResult.lessons;
+      syllabusFound = true;
+      retrievalMethod = 'llm_scraper';
+    }
+  }
 
   const response: ReaderResponse = {
     ok: true,
@@ -833,20 +906,18 @@ export default async function handler(request: Request): Promise<Response> {
       durationMinutes: { value: null, provenance: 'unverified' },
       learningObjectives: { value: [], provenance: 'unverified' },
       modules: {
-        value: syllabusFound ? extracted.headings.filter((h) => COURSE_SYLLABUS_MARKERS.test(h)) : [],
+        value: syllabusFound ? modulesList : [],
         provenance: 'permitted_public_metadata',
       },
       lessons: {
-        value: syllabusFound
-          ? extracted.headings.filter((h) => !COURSE_SYLLABUS_MARKERS.test(h))
-          : [],
+        value: syllabusFound ? lessonsList : [],
         provenance: 'permitted_public_metadata',
       },
       provider: extracted.provider,
       hasStructuredData: extracted.hasStructuredData,
       syllabusFound,
       url: fetchResult.finalUrl,
-      retrievalMethod: 'public_page_reader',
+      retrievalMethod,
       retrievalMechanism: 'public_page_reader',
       retrievedAt: new Date().toISOString(),
       // Public page extraction is not automatically authorised for AI

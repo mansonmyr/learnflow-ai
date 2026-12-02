@@ -3,9 +3,10 @@ import { useNavigate } from 'react-router-dom';
 
 import { checkUrlPolicy, type UrlPolicyResult } from '../../domain/urlPolicy';
 import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
+import { importGitHubRepository, isGitHubRepoUrl } from '../../domain/githubImporter';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 
-type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url';
+type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url' | 'github';
 
 export default function CourseIntakePage() {
   const navigate = useNavigate();
@@ -18,6 +19,11 @@ export default function CourseIntakePage() {
   const [pdfProgress, setPdfProgress] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [urlPolicy, setUrlPolicy] = useState<UrlPolicyResult | null>(null);
+  const [githubUrl, setGithubUrl] = useState('');
+  const [githubBranch, setGithubBranch] = useState('');
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubStage, setGithubStage] = useState('');
+  const [githubError, setGithubError] = useState<string | null>(null);
 
   const startEditor = (params: URLSearchParams) => {
     navigate(`/courses/new/wizard?${params.toString()}`);
@@ -55,8 +61,37 @@ export default function CourseIntakePage() {
   };
 
   const handleUrlCheck = () => {
-    if (urlInput.trim().length === 0) return;
-    setUrlPolicy(checkUrlPolicy(urlInput.trim()));
+    const trimmed = urlInput.trim();
+    if (trimmed.length === 0) return;
+    if (isGitHubRepoUrl(trimmed)) {
+      setGithubUrl(trimmed);
+      setMethod('github');
+      return;
+    }
+    setUrlPolicy(checkUrlPolicy(trimmed));
+  };
+
+  const handleGitHubImport = async () => {
+    const trimmed = githubUrl.trim();
+    if (!trimmed || githubBusy) return;
+    setGithubBusy(true);
+    setGithubError(null);
+    setGithubStage('Connecting to GitHub…');
+    try {
+      const draft = await importGitHubRepository(trimmed, {
+        branch: githubBranch.trim() || undefined,
+        onStage: (s) => setGithubStage(s),
+      });
+      sessionStorage.setItem('learnflow-intake-github-draft', JSON.stringify(draft));
+      startEditor(new URLSearchParams({ source: 'github' }));
+    } catch (err) {
+      setGithubError(
+        err instanceof Error ? err.message : 'GitHub repository import failed.',
+      );
+    } finally {
+      setGithubBusy(false);
+      setGithubStage('');
+    }
   };
 
   return (
@@ -87,6 +122,11 @@ export default function CourseIntakePage() {
             <span className="intake-icon" aria-hidden="true">⇗</span>
             <h2>Save a course link</h2>
             <p className="muted">Keep a course URL as a reference. LearnFlow checks it locally first.</p>
+          </button>
+          <button type="button" className="intake-option glass-surface" onClick={() => setMethod('github')}>
+            <span className="intake-icon" aria-hidden="true">⌥</span>
+            <h2>Import from GitHub</h2>
+            <p className="muted">Import modules &amp; lessons from a public GitHub learning repository.</p>
           </button>
         </div>
       )}
@@ -232,6 +272,66 @@ export default function CourseIntakePage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {method === 'github' && (
+        <div className="card solid-surface">
+          <h2>Import from a public GitHub repository</h2>
+          <p className="muted">
+            Uses the official GitHub REST API without requiring a token. Extracts modules, lessons,
+            source links, commit SHA, and licence metadata for you to review before saving.
+          </p>
+          <div className="field">
+            <label htmlFor="github-url">GitHub repository URL</label>
+            <input
+              id="github-url"
+              type="url"
+              placeholder="https://github.com/huggingface/mcp-course"
+              value={githubUrl}
+              onChange={(e) => {
+                setGithubUrl(e.target.value);
+                setGithubError(null);
+              }}
+              disabled={githubBusy}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="github-branch">Branch (optional — defaults to repository default branch)</label>
+            <input
+              id="github-branch"
+              type="text"
+              placeholder="main"
+              value={githubBranch}
+              onChange={(e) => setGithubBranch(e.target.value)}
+              disabled={githubBusy}
+            />
+          </div>
+          {githubBusy && (
+            <div className="state" role="status" aria-live="polite">
+              {githubStage || 'Importing repository…'}
+            </div>
+          )}
+          {githubError && (
+            <ErrorMessage
+              title="GitHub import could not complete"
+              message={githubError}
+              onRetry={() => setGithubError(null)}
+            />
+          )}
+          <div className="intake-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setMethod('choose')} disabled={githubBusy}>
+              Back
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={githubUrl.trim().length === 0 || githubBusy}
+              onClick={handleGitHubImport}
+            >
+              {githubBusy ? 'Importing…' : 'Import repository'}
+            </button>
+          </div>
         </div>
       )}
     </section>

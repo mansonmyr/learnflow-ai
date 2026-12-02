@@ -491,6 +491,266 @@ var PROVIDER_ADAPTERS = [
   OPENEDX_ADAPTER
 ];
 
+// netlify/functions-src/scraperAdapters.ts
+function env(name) {
+  return process.env[name];
+}
+function extractMarkdownOutline(markdown) {
+  let title = null;
+  let description = null;
+  const modules = [];
+  const lessons = [];
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const h1 = line.match(/^#\s+(.+)$/);
+    if (h1 && !title) {
+      title = h1[1].replace(/[*_`]/g, "").trim();
+      continue;
+    }
+    if (title && !description && !line.startsWith("#") && !line.startsWith("-") && !line.startsWith("*")) {
+      description = line.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").slice(0, 500);
+      continue;
+    }
+    const h2 = line.match(/^#{2,3}\s+(.+)$/);
+    if (h2) {
+      const text = h2[1].replace(/[*_`]/g, "").trim();
+      if (COURSE_SYLLABUS_MARKERS.test(text) || modules.length < 20) {
+        modules.push(text);
+      }
+      continue;
+    }
+    const bullet = line.match(/^(?:[-*+]|\d+\.)\s+(.+)$/);
+    if (bullet && lessons.length < 60) {
+      const text = bullet[1].replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`]/g, "").trim();
+      if (text.length >= 3 && text.length <= 160) {
+        lessons.push(text);
+      }
+    }
+  }
+  return { title, description, modules, lessons };
+}
+async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
+  const apiKey = env("FIRECRAWL_API_KEY");
+  const baseUrl = env("FIRECRAWL_API_URL") || (apiKey ? "https://api.firecrawl.dev" : "");
+  if (!baseUrl) {
+    return {
+      used: "none",
+      configured: false,
+      ok: false,
+      title: null,
+      description: null,
+      provider: null,
+      language: null,
+      hasStructuredData: false,
+      modules: [],
+      lessons: []
+    };
+  }
+  const endpoint = `${baseUrl.replace(/\/$/, "")}/v1/scrape`;
+  const headers = {
+    "Content-Type": "application/json"
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  try {
+    const response = await fetchFn(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        url: targetUrl,
+        formats: ["markdown", "html"],
+        onlyMainContent: true,
+        timeout: 1e4
+      }),
+      signal: AbortSignal.timeout(12e3)
+    });
+    if (!response.ok) {
+      return {
+        used: "firecrawl",
+        configured: true,
+        ok: false,
+        title: null,
+        description: null,
+        provider: null,
+        language: null,
+        hasStructuredData: false,
+        modules: [],
+        lessons: [],
+        error: `Firecrawl returned HTTP ${response.status}`
+      };
+    }
+    const payload = await response.json();
+    if (!payload.success || !payload.data) {
+      return {
+        used: "firecrawl",
+        configured: true,
+        ok: false,
+        title: null,
+        description: null,
+        provider: null,
+        language: null,
+        hasStructuredData: false,
+        modules: [],
+        lessons: [],
+        error: "Firecrawl returned no data"
+      };
+    }
+    const md = payload.data.markdown ?? "";
+    const html = payload.data.html ?? "";
+    const htmlExtracted = html ? extractPageContent(html) : null;
+    const mdExtracted = md ? extractMarkdownOutline(md) : null;
+    return {
+      used: "firecrawl",
+      configured: true,
+      ok: true,
+      title: payload.data.metadata?.title ?? htmlExtracted?.title ?? mdExtracted?.title ?? null,
+      description: payload.data.metadata?.description ?? htmlExtracted?.description ?? mdExtracted?.description ?? null,
+      provider: payload.data.metadata?.siteName ?? htmlExtracted?.provider ?? null,
+      language: payload.data.metadata?.language ?? htmlExtracted?.language ?? null,
+      hasStructuredData: htmlExtracted?.hasStructuredData ?? false,
+      modules: mdExtracted?.modules ?? [],
+      lessons: mdExtracted?.lessons ?? [],
+      markdown: md
+    };
+  } catch (err) {
+    return {
+      used: "firecrawl",
+      configured: true,
+      ok: false,
+      title: null,
+      description: null,
+      provider: null,
+      language: null,
+      hasStructuredData: false,
+      modules: [],
+      lessons: [],
+      error: err instanceof Error ? err.message : "Firecrawl request failed"
+    };
+  }
+}
+async function extractWithLlmScraper(input, fetchFn = fetch) {
+  if (!input.aiProcessingPermitted) {
+    return {
+      used: "none",
+      configured: false,
+      ok: false,
+      title: null,
+      description: null,
+      provider: null,
+      language: null,
+      hasStructuredData: false,
+      modules: [],
+      lessons: [],
+      error: "AI processing not permitted for this source."
+    };
+  }
+  const apiKey = env("LLM_SCRAPER_API_KEY");
+  if (!apiKey) {
+    return {
+      used: "none",
+      configured: false,
+      ok: false,
+      title: null,
+      description: null,
+      provider: null,
+      language: null,
+      hasStructuredData: false,
+      modules: [],
+      lessons: []
+    };
+  }
+  const apiUrl = env("LLM_SCRAPER_API_URL") || "https://api.openai.com/v1/chat/completions";
+  const model = env("LLM_SCRAPER_MODEL") || "gpt-4o-mini";
+  const boundedText = input.content.slice(0, 12e3);
+  try {
+    const response = await fetchFn(apiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: 'Extract only explicitly stated course title, description, modules, and lessons from the provided untrusted page text as JSON: {"title": string|null, "description": string|null, "modules": string[], "lessons": string[]}. Never invent missing items.'
+          },
+          {
+            role: "user",
+            content: `URL: ${input.url}
+
+${boundedText}`
+          }
+        ]
+      }),
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (!response.ok) {
+      return {
+        used: "llm_scraper",
+        configured: true,
+        ok: false,
+        title: null,
+        description: null,
+        provider: null,
+        language: null,
+        hasStructuredData: false,
+        modules: [],
+        lessons: [],
+        error: `LLM Scraper returned HTTP ${response.status}`
+      };
+    }
+    const data = await response.json();
+    const rawJson = data.choices?.[0]?.message?.content;
+    if (!rawJson) {
+      return {
+        used: "llm_scraper",
+        configured: true,
+        ok: false,
+        title: null,
+        description: null,
+        provider: null,
+        language: null,
+        hasStructuredData: false,
+        modules: [],
+        lessons: []
+      };
+    }
+    const parsed = JSON.parse(rawJson);
+    return {
+      used: "llm_scraper",
+      configured: true,
+      ok: true,
+      title: typeof parsed.title === "string" ? parsed.title : null,
+      description: typeof parsed.description === "string" ? parsed.description : null,
+      provider: null,
+      language: null,
+      hasStructuredData: false,
+      modules: Array.isArray(parsed.modules) ? parsed.modules.filter((m) => typeof m === "string") : [],
+      lessons: Array.isArray(parsed.lessons) ? parsed.lessons.filter((l) => typeof l === "string") : []
+    };
+  } catch (err) {
+    return {
+      used: "llm_scraper",
+      configured: true,
+      ok: false,
+      title: null,
+      description: null,
+      provider: null,
+      language: null,
+      hasStructuredData: false,
+      modules: [],
+      lessons: [],
+      error: err instanceof Error ? err.message : "LLM Scraper failed"
+    };
+  }
+}
+
 // netlify/functions-src/read-course-page.mts
 var MAX_RESPONSE_BYTES = 2e6;
 var TOTAL_TIMEOUT_MS = 12e3;
@@ -990,6 +1250,50 @@ async function handler(request) {
       message: "This site requests that automated readers stay out (robots.txt). Paste the course information instead."
     });
   }
+  const firecrawlResult = await extractWithFirecrawl(url.toString());
+  if (firecrawlResult.ok && (firecrawlResult.title || firecrawlResult.description)) {
+    const fcSyllabusFound = firecrawlResult.modules.length >= 1 || firecrawlResult.lessons.length >= 2;
+    const fcResponse = {
+      ok: true,
+      outcome: fcSyllabusFound ? "success" : "no_syllabus",
+      message: fcSyllabusFound ? "Course page retrieved via Firecrawl. Course information is ready for review." : "Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.",
+      url: url.toString(),
+      content: {
+        title: { value: firecrawlResult.title, provenance: "permitted_public_metadata" },
+        description: { value: firecrawlResult.description, provenance: "permitted_public_metadata" },
+        instructors: { value: [], provenance: "unverified" },
+        institution: { value: firecrawlResult.provider, provenance: "permitted_public_metadata" },
+        language: { value: firecrawlResult.language, provenance: "permitted_public_metadata" },
+        durationMinutes: { value: null, provenance: "unverified" },
+        learningObjectives: { value: [], provenance: "unverified" },
+        modules: {
+          value: firecrawlResult.modules,
+          provenance: firecrawlResult.modules.length ? "permitted_public_metadata" : "unverified"
+        },
+        lessons: {
+          value: firecrawlResult.lessons,
+          provenance: firecrawlResult.lessons.length ? "permitted_public_metadata" : "unverified"
+        },
+        provider: firecrawlResult.provider,
+        hasStructuredData: firecrawlResult.hasStructuredData,
+        syllabusFound: fcSyllabusFound,
+        url: url.toString(),
+        retrievalMethod: "firecrawl",
+        retrievalMechanism: "public_page_reader",
+        retrievedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        aiProcessingPermitted: false,
+        dataUsePermission: "unverified",
+        permissions: {
+          officialApiAuthorisation: "unverified",
+          metadataStorage: "unverified",
+          aiProcessing: "unverified",
+          distribution: "unverified"
+        }
+      }
+    };
+    setCached(key, fcResponse);
+    return json(fcResponse);
+  }
   const fetchResult = await safeGetWithRedirects(url);
   if (!fetchResult.ok) {
     return json({ ok: false, outcome: fetchResult.outcome, message: fetchResult.message, httpStatus: fetchResult.httpStatus });
@@ -1003,7 +1307,25 @@ async function handler(request) {
     };
     return json(response2);
   }
-  const syllabusFound = extracted.headings.filter((h) => COURSE_SYLLABUS_MARKERS.test(h)).length >= 2;
+  let modulesList = extracted.headings.filter((h) => COURSE_SYLLABUS_MARKERS.test(h));
+  let lessonsList = extracted.headings.filter((h) => !COURSE_SYLLABUS_MARKERS.test(h));
+  let syllabusFound = modulesList.length >= 2;
+  let retrievalMethod = "public_page_reader";
+  if (!syllabusFound) {
+    const llmResult = await extractWithLlmScraper({
+      url: fetchResult.finalUrl,
+      content: `${extracted.title ?? ""}
+${extracted.description ?? ""}
+${extracted.headings.join("\n")}`,
+      aiProcessingPermitted: false
+    });
+    if (llmResult.ok && (llmResult.modules.length > 0 || llmResult.lessons.length > 0)) {
+      modulesList = llmResult.modules;
+      lessonsList = llmResult.lessons;
+      syllabusFound = true;
+      retrievalMethod = "llm_scraper";
+    }
+  }
   const response = {
     ok: true,
     outcome: syllabusFound ? "success" : "no_syllabus",
@@ -1018,18 +1340,18 @@ async function handler(request) {
       durationMinutes: { value: null, provenance: "unverified" },
       learningObjectives: { value: [], provenance: "unverified" },
       modules: {
-        value: syllabusFound ? extracted.headings.filter((h) => COURSE_SYLLABUS_MARKERS.test(h)) : [],
+        value: syllabusFound ? modulesList : [],
         provenance: "permitted_public_metadata"
       },
       lessons: {
-        value: syllabusFound ? extracted.headings.filter((h) => !COURSE_SYLLABUS_MARKERS.test(h)) : [],
+        value: syllabusFound ? lessonsList : [],
         provenance: "permitted_public_metadata"
       },
       provider: extracted.provider,
       hasStructuredData: extracted.hasStructuredData,
       syllabusFound,
       url: fetchResult.finalUrl,
-      retrievalMethod: "public_page_reader",
+      retrievalMethod,
       retrievalMechanism: "public_page_reader",
       retrievedAt: (/* @__PURE__ */ new Date()).toISOString(),
       // Public page extraction is not automatically authorised for AI

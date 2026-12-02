@@ -44,6 +44,7 @@ export const taskDraftSchema = z.object({
   estimatedMinutes: provenanced(z.number().int().min(0).max(60 * 200)),
   dueDate: provenanced(isoDate),
   sourcePage: z.number().int().min(1).nullable(),
+  sourceUrl: z.string().url().nullable().optional(),
   completedMinutes: z.number().int().min(0).default(0),
 });
 export type TaskDraft = z.infer<typeof taskDraftSchema>;
@@ -65,7 +66,18 @@ export const sourceTypeSchema = z.enum([
   'pdf',
   'url_reference',
   'ai_proposed',
+  'github',
 ]);
+
+export const githubImportMetadataSchema = z.object({
+  owner: z.string().min(1),
+  repo: z.string().min(1),
+  branch: z.string().min(1),
+  commitSha: z.string().min(1),
+  defaultBranch: z.string().optional(),
+  treeTruncated: z.boolean().default(false),
+});
+export type GitHubImportMetadata = z.infer<typeof githubImportMetadataSchema>;
 
 export const courseDraftSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
@@ -84,6 +96,10 @@ export const courseDraftSchema = z.object({
   sourceType: sourceTypeSchema,
   sourceUrl: z.string().url().nullable().default(null),
   sourceDocumentName: z.string().max(200).nullable().default(null),
+  sourceAuthor: provenanced(z.string().max(200)).optional(),
+  sourceLicense: z.string().max(200).nullable().optional(),
+  sourceAttribution: z.string().max(500).nullable().optional(),
+  githubMetadata: githubImportMetadataSchema.nullable().optional(),
   modules: z.array(moduleDraftSchema).default([]),
   missingFields: z.array(z.string()).default([]),
   assumptions: z.array(z.string()).default([]),
@@ -175,6 +191,10 @@ export function emptyManualDraft(): CourseDraft {
     sourceType: 'manual',
     sourceUrl: null,
     sourceDocumentName: null,
+    sourceAuthor: { value: null, provenance: 'unknown' },
+    sourceLicense: null,
+    sourceAttribution: null,
+    githubMetadata: null,
     modules: [],
     missingFields: [],
     assumptions: [],

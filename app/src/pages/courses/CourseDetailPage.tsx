@@ -111,6 +111,7 @@ export default function CourseDetailPage() {
           </p>
         </div>
         <div className="intake-actions">
+          <Link to="/planner" className="btn btn-primary">Plan in Study Planner</Link>
           <Link to={`/courses/${courseId}/edit`} className="btn btn-secondary">Edit course</Link>
         </div>
       </header>
@@ -160,12 +161,22 @@ export default function CourseDetailPage() {
 
       {course.sourceUrl && (
         <p className="muted source-ref">
-          Source reference:{' '}
+          Source:{' '}
           <a href={course.sourceUrl} target="_blank" rel="noreferrer noopener">
             {course.sourceUrl}
-          </a>{' '}
-          (saved as a reference — LearnFlow did not retrieve this page)
+          </a>
+          {course.githubMetadata && (
+            <>
+              {' '}· Branch: <code>{course.githubMetadata.branch}</code> · Commit:{' '}
+              <code>{course.githubMetadata.commitSha.slice(0, 7)}</code>
+            </>
+          )}
+          {course.sourceLicense && <> · Licence: {course.sourceLicense}</>}
+          {!course.githubMetadata && ' (saved as a reference — LearnFlow did not retrieve this page)'}
         </p>
+      )}
+      {course.sourceAttribution && (
+        <p className="muted source-ref">{course.sourceAttribution}</p>
       )}
 
       <div className="modules-header">
@@ -186,7 +197,15 @@ export default function CourseDetailPage() {
             <ul className="task-view-list">
               {modTasks.map((task) => (
                 <li key={task.id}>
-                  <span className="task-view-title">{task.title}</span>
+                  <span className="task-view-title">
+                    {task.sourceUrl ? (
+                      <a href={task.sourceUrl} target="_blank" rel="noreferrer noopener">
+                        {task.title}
+                      </a>
+                    ) : (
+                      task.title
+                    )}
+                  </span>
                   <span className="task-view-meta muted">
                     {task.estimatedMinutes !== null ? `${task.estimatedMinutes} min` : 'no estimate'}
                     {task.dueDate ? ` · due ${task.dueDate}` : ''}
