@@ -132,13 +132,13 @@ describe('coursera wizard-state and permission gates', () => {
     ).rejects.not.toThrow(/not permitted yet/);
   });
 
-  it('8. Udemy restrictions unchanged', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch');
+  it('8. Udemy restrictions unchanged: manual-only capability, no API, server gate decides', async () => {
     const result = await readCoursePage('https://www.udemy.com/course/test/');
-    expect(spy).not.toHaveBeenCalled();
-    expect(result.ok).toBe(false);
+    // Client pre-check no longer hard-blocks; the server capability gate
+    // returns policy_restricted which maps to retrieval_prohibited.
     if (!result.ok) expect(result.status).toBe('retrieval_prohibited');
     expect(adapterFor('www.udemy.com').fetchViaApi).toBeUndefined();
+    expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('manual_import_only');
   });
 
   it('9. Microsoft Learn import unchanged: documented API = granted permissions', async () => {

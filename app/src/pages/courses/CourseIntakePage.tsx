@@ -13,6 +13,7 @@ type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url' | 'github' | '
 export default function CourseIntakePage() {
   const navigate = useNavigate();
   const [method, setMethod] = useState<IntakeMethod>('choose');
+  const [otherOpen, setOtherOpen] = useState(false);
 
   // Shared state between intake steps.
   const [pastedText, setPastedText] = useState('');
@@ -104,6 +105,7 @@ export default function CourseIntakePage() {
       </header>
 
       {method === 'choose' && (
+        <>
         <div className="intake-grid">
           <button type="button" className="intake-option glass-surface" onClick={() => setMethod('manual')}>
             <span className="intake-icon" aria-hidden="true">✎</span>
@@ -120,27 +122,42 @@ export default function CourseIntakePage() {
             <h2>Import a PDF</h2>
             <p className="muted">Select a PDF outline; text is extracted in your browser.</p>
           </button>
-          <button type="button" className="intake-option glass-surface" onClick={() => setMethod('url')}>
-            <span className="intake-icon" aria-hidden="true">⇗</span>
-            <h2>Save a course link</h2>
-            <p className="muted">Keep a course URL as a reference. LearnFlow checks it locally first.</p>
-          </button>
-          <button type="button" className="intake-option glass-surface" onClick={() => setMethod('github')}>
-            <span className="intake-icon" aria-hidden="true">⌥</span>
-            <h2>Import from GitHub</h2>
-            <p className="muted">Import modules &amp; lessons from a public GitHub learning repository.</p>
-          </button>
           <button type="button" className="intake-option glass-surface" onClick={() => setMethod('screenshot')}>
             <span className="intake-icon" aria-hidden="true">◱</span>
             <h2>Upload screenshots</h2>
             <p className="muted">Extract course text from screenshots with on-device OCR.</p>
           </button>
-          <button type="button" className="intake-option glass-surface" onClick={() => setMethod('forage')}>
-            <span className="intake-icon" aria-hidden="true">✔</span>
-            <h2>Add a Forage Simulation</h2>
-            <p className="muted">Plan an external job simulation with your own manual tasks.</p>
+          <button
+            type="button"
+            className="intake-option glass-surface"
+            onClick={() => setOtherOpen((o) => !o)}
+            aria-expanded={otherOpen}
+          >
+            <span className="intake-icon" aria-hidden="true">⋯</span>
+            <h2>Other Import</h2>
+            <p className="muted">Course link, GitHub repository, or Forage simulation.</p>
           </button>
         </div>
+        {otherOpen && (
+          <div className="intake-grid intake-subgroup" role="group" aria-label="Other import methods">
+            <button type="button" className="intake-option glass-surface" onClick={() => setMethod('url')}>
+              <span className="intake-icon" aria-hidden="true">⇗</span>
+              <h2>Save a course link</h2>
+              <p className="muted">Keep a course URL as a reference. LearnFlow checks it locally first.</p>
+            </button>
+            <button type="button" className="intake-option glass-surface" onClick={() => setMethod('github')}>
+              <span className="intake-icon" aria-hidden="true">⌥</span>
+              <h2>Import from GitHub</h2>
+              <p className="muted">Import modules &amp; lessons from a public GitHub learning repository.</p>
+            </button>
+            <button type="button" className="intake-option glass-surface" onClick={() => setMethod('forage')}>
+              <span className="intake-icon" aria-hidden="true">✔</span>
+              <h2>Add a Forage Simulation</h2>
+              <p className="muted">Plan an external job simulation with your own manual tasks.</p>
+            </button>
+          </div>
+        )}
+        </>
       )}
 
       {method === 'manual' && (

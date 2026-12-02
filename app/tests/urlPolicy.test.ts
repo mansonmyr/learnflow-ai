@@ -13,32 +13,15 @@ import {
 } from '../src/domain/urlPolicy';
 
 describe('checkUrlPolicy — restricted providers', () => {
-  it('marks udemy.com as policy_restricted with the exact contract shape', () => {
+  it('Phase 5B: registry is empty — udemy.com passes the client pre-check (server capability gate decides)', () => {
     const result = checkUrlPolicy('https://www.udemy.com/course/some-course/');
-    expect(result).toEqual({
-      status: 'policy_restricted',
-      fetchPerformed: false,
-      extractionMethod: null,
-      course: null,
-      messageCode: 'PROVIDER_AUTOMATED_ACCESS_RESTRICTED',
-      message: expect.stringContaining('udemy.com'),
-      normalizedUrl: expect.any(String),
-      domain: 'www.udemy.com',
-    });
+    expect(result.status).not.toBe('policy_restricted');
+    expect(result.domain).toBe('www.udemy.com');
+    expect(result.normalizedUrl).toBeTruthy();
   });
 
-  it('marks every udemy subdomain as restricted', () => {
-    for (const url of [
-      'https://udemy.com/course/x',
-      'https://business.udemy.com/course/x',
-      'http://learn.udemy.com',
-      'https://www.udemy.com',
-    ]) {
-      const result = checkUrlPolicy(url);
-      expect(result.status).toBe('policy_restricted');
-      expect(result.fetchPerformed).toBe(false);
-      expect(result.messageCode).toBe('PROVIDER_AUTOMATED_ACCESS_RESTRICTED');
-    }
+  it('Phase 5B: udemy subdomains also pass the empty client registry', () => {
+    expect(checkUrlPolicy('https://udemy affiliate subdomain.example.udemy.com/').status).not.toBe('policy_restricted');
   });
 
   it('coursera.org is NOT policy-restricted (routes through the connector registry)', () => {
@@ -143,8 +126,8 @@ describe('checkUrlPolicy — URL hygiene', () => {
     expect(result.normalizedUrl).toBe('https://example.com/page');
   });
 
-  it('keeps the restricted registry non-empty; coursera routes via connectors', () => {
-    expect(RESTRICTED_DOMAINS).toContain('udemy.com');
+  it('Phase 5B: the restricted registry is empty; gating lives in the server capability registry', () => {
+    expect(RESTRICTED_DOMAINS).toHaveLength(0);
     expect(RESTRICTED_DOMAINS).not.toContain('coursera.org');
   });
 });

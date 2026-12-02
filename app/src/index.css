@@ -1580,3 +1580,13 @@ html[data-theme="light"] .btn-secondary {
 @media (max-width: 640px) {
   .streak-week { grid-template-columns: repeat(4, 1fr); }
 }
+
+/* ---------- Needs-Duration compact scrollable panel (Phase 5B A2) ---------- */
+
+.needs-estimate-scroll {
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.intake-subgroup { margin-top: 0.75rem; }

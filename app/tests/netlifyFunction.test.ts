@@ -15,6 +15,7 @@ import {
   isPrivateAddress,
   providerPolicyFor,
 } from '../../netlify/functions-src/read-course-page.mts';
+import { adapterFor } from '../../netlify/functions-src/providerConnectors';
 
 describe('netlify function — pipeline pieces (real code)', () => {
   it('extracts course metadata from a served HTML fixture', async () => {
@@ -47,11 +48,22 @@ describe('netlify function — pipeline pieces (real code)', () => {
     expect(isPrivateAddress('www.udemy.com')).toBe(false);
   });
 
-  it('providerPolicyFor: udemy prohibited; coursera allowed (connector-routed)', () => {
-    expect(providerPolicyFor('www.udemy.com')).toBe('prohibited');
+  it('providerPolicyFor: hard list is empty (Phase 5A); capability registry gates providers', () => {
+    // The hard PROHIBITED_PROVIDERS list is intentionally empty; FutureLearn,
+    // edX and Udemy are gated by the adapter capability registry instead.
+    expect(providerPolicyFor('www.udemy.com')).toBe('allowed');
     expect(providerPolicyFor('coursera.org')).toBe('allowed');
     expect(providerPolicyFor('learn.microsoft.com')).toBe('allowed');
     expect(providerPolicyFor('some-open-edx.example.edu')).toBe('allowed');
+    expect(providerPolicyFor('www.futurelearn.com')).toBe('allowed');
+  });
+
+  it('adapter capabilities gate automated retrieval: Udemy/FutureLearn manual-only, edX requires review', () => {
+    expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('manual_import_only');
+    expect(adapterFor('www.futurelearn.com').capabilities.publicPageReader).toBe('manual_import_only');
+    expect(adapterFor('www.edx.org').capabilities.publicPageReader).toBe('page_reader_requires_review');
+    // Coursera routes through its catalog API adapter.
+    expect(adapterFor('www.coursera.org').fetchViaApi).toBeDefined();
   });
 });
 

@@ -26,8 +26,8 @@ import { initializeApp, cert, getApps } from 'firebase-admin/app';
 
 import {
   isPrivateAddress,
-  providerPolicyFor,
 } from './read-course-page.mts';
+import { adapterFor } from './providerConnectors';
 
 // ------------------------------------------------------------------ config
 
@@ -165,9 +165,15 @@ export function validateResearchUrl(
   return { ok: true, url: parsed };
 }
 
-/** Provider-level retrieval policy — same registry as the course reader. */
+/** Provider-level retrieval policy — adapter capability registry (Phase 5A).
+ *  Only a REAL adapter match (id !== 'unknown') can block; unknown domains
+ *  follow the open web (unknown is not evidence of prohibition). */
 function providerBlocked(hostname: string): boolean {
-  return providerPolicyFor(hostname) === 'prohibited';
+  const adapter = adapterFor(hostname);
+  return (
+    adapter.id !== 'unknown' &&
+    adapter.capabilities.publicPageReader !== 'public_page_reader_allowed'
+  );
 }
 
 function domainOf(url: string): string {

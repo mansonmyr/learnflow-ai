@@ -104,18 +104,29 @@ describe('isSafePublicUrl — SSRF guards', () => {
 });
 
 describe('readCoursePage — local policy', () => {
-  it('Udemy is refused locally (documented policy); Coursera reaches the function', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch');
+  it('Udemy is allowed through the local pre-check; the server capability gate decides (Phase 5A)', async () => {
+    const functionSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input) => {
+      const url = typeof input === 'string' ? input : (input as { url: string }).url;
+      expect(url).toContain('/.netlify/functions/read-course-page');
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          outcome: 'policy_restricted',
+          message: 'udemy.com automated retrieval is not permitted yet (manual_import_only).',
+          url: 'https://www.udemy.com/course/data-course/',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
     const udemy = await readCoursePage('https://www.udemy.com/course/data-course/');
-    expect(spy).not.toHaveBeenCalled();
+    expect(functionSpy).toHaveBeenCalled();
     expect(udemy.ok).toBe(false);
     if (!udemy.ok) {
       expect(udemy.status).toBe('retrieval_prohibited');
-      expect(udemy.message).toContain('prohibits automated page retrieval');
     }
 
     // Coursera is NOT blocked locally — the reader calls the function.
-    const functionSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input) => {
+    const courseraSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input) => {
       const url = typeof input === 'string' ? input : (input as { url: string }).url;
       expect(url).toContain('/.netlify/functions/read-course-page');
       return new Response(
@@ -260,10 +271,14 @@ describe('readCoursePage — retrieval statuses (function endpoint mocked)', () 
     }
   });
 
-  it('policy hosts (Udemy/Coursera) are refused locally before the function is called', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch');
+  it('policy hosts (Udemy) reach the function; the server capability gate returns policy_restricted (Phase 5A)', async () => {
+    mockFunctionOnce(200, {
+      ok: false,
+      outcome: 'policy_restricted',
+      message: 'udemy.com automated retrieval is not permitted yet (manual_import_only).',
+      url: 'https://www.udemy.com/course/data-course/',
+    });
     const result = await readCoursePage('https://www.udemy.com/course/data-course/');
-    expect(spy).not.toHaveBeenCalled();
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.status).toBe('retrieval_prohibited');
   });

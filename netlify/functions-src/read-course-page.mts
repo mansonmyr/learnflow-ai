@@ -86,7 +86,12 @@ export type ProviderPolicy = 'prohibited' | 'allowed';
 
 // Udemy remains restricted by documented policy; Coursera routes through the
 // adapter registry (Catalog API connector).
-const PROHIBITED_PROVIDERS = ['udemy.com'];
+// The hard PROHIBITED_PROVIDERS list is intentionally empty: automated
+// retrieval gating is handled by the adapter capability registry
+// (publicPageReader = manual_import_only / page_reader_requires_review),
+// which keeps FutureLearn, edX and Udemy available for link saving and
+// manual workflows while blocking automated scraping pending authorisation.
+const PROHIBITED_PROVIDERS: string[] = [];
 
 export function providerPolicyFor(hostname: string): ProviderPolicy {
   const host = hostname.toLowerCase();
@@ -820,6 +825,21 @@ export default async function handler(request: Request): Promise<Response> {
       ok: false,
       outcome: 'robots_disallowed',
       message: 'This site requests that automated readers stay out (robots.txt). Paste the course information instead.',
+    });
+  }
+
+  // 6b. Adapter capability gate for automated retrieval (Firecrawl):
+  // providers whose publicPageReader is not explicitly allowed are never
+  // scraped. Manual entry, paste and link saving remain fully available.
+  const retrievalAdapter = adapterFor(url.hostname);
+  if (
+    retrievalAdapter.id &&
+    retrievalAdapter.capabilities.publicPageReader !== 'public_page_reader_allowed'
+  ) {
+    return json({
+      ok: false,
+      outcome: 'policy_restricted',
+      message: `${url.hostname.replace(/^www\./, '')} automated retrieval is not permitted yet (${retrievalAdapter.capabilities.publicPageReader}). Your link is saved — paste your own notes or an authorised outline, or enter the details manually.`,
     });
   }
 

@@ -15,6 +15,7 @@
 
 export type ProviderId =
   | 'coursera'
+  | 'futurelearn'
   | 'udemy'
   | 'edx'
   | 'openedx'
@@ -566,6 +567,24 @@ const COURSERA_ADAPTER: CourseProviderAdapter = {
 
 // ------------------------------------------------------ Udemy (corrected)
 
+// ------------------------------------------------------ FutureLearn
+const FUTURELEARN_ADAPTER: CourseProviderAdapter = {
+  id: 'futurelearn',
+  label: 'FutureLearn',
+  domains: ['futurelearn.com'],
+  parseCourseId: (url) => url.pathname.match(/^\/courses\/([a-z0-9-]+)/i)?.[1] ?? null,
+  capabilities: {
+    officialApi: 'approval_required',
+    publicPageReader: 'manual_import_only',
+  },
+  apiDocsUrl: null,
+  apiRequirements:
+    'FutureLearn does not publish a public catalogue API for third parties. Automated page retrieval is disabled pending explicit authorisation; learners retain link saving, paste and manual entry.',
+  availableFields: null,
+  dataUseRestrictions:
+    'FutureLearn terms restrict automated access. Manual workflows remain fully available.',
+};
+
 const UDEMY_ADAPTER: CourseProviderAdapter = {
   id: 'udemy',
   label: 'Udemy',
@@ -595,7 +614,10 @@ const EDX_ADAPTER: CourseProviderAdapter = {
   parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: 'approval_required',
-    publicPageReader: 'public_page_reader_allowed',
+    // Phase 5A: automated page retrieval is blocked pending explicit
+    // authorisation review. Learners retain link saving, paste and manual
+    // entry workflows.
+    publicPageReader: 'page_reader_requires_review',
   },
   apiDocsUrl: 'https://docs.edx.org/',
   apiRequirements:
@@ -643,6 +665,7 @@ const GENERIC_ADAPTER: CourseProviderAdapter = {
 export const PROVIDER_ADAPTERS: CourseProviderAdapter[] = [
   MICROSOFT_LEARN_ADAPTER,
   COURSERA_ADAPTER,
+  FUTURELEARN_ADAPTER,
   UDEMY_ADAPTER,
   EDX_ADAPTER,
   OPENEDX_ADAPTER,

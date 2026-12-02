@@ -29,13 +29,14 @@ export type UrlPolicyResult = {
 };
 
 /**
- * Domains whose terms prohibit automated access. Every subdomain is
- * covered by the suffix match. This registry is the single place to
- * add future restricted providers.
+ * Domains whose terms prohibit automated access. Empty since Phase 5A:
+ * provider gating moved to the server-side adapter capability registry
+ * (publicPageReader), which blocks FutureLearn, edX and Udemy automated
+ * retrieval pending authorisation while keeping link-saving and manual
+ * workflows available. Add a domain here only when its terms prohibit
+ * automated access outright.
  */
-export const RESTRICTED_DOMAINS: readonly string[] = [
-  'udemy.com',
-];
+export const RESTRICTED_DOMAINS: readonly string[] = [];
 
 /**
  * Approved domains for automated retrieval. Empty in this MVP:
