@@ -97,9 +97,9 @@ export function ocrTextToDraft(
         title: title.slice(0, 200),
         estimatedMinutes: {
           value: duration,
-          provenance: duration !== null ? ('unverified' as const) : ('unknown' as const),
+          provenance: duration !== null ? ('source_stated' as const) : ('unknown' as const),
         },
-        dueDate: { value: null, provenance: 'unknown' },
+        dueDate: { value: null, provenance: 'unknown' as const },
         sourcePage: null,
         sourceUrl: null,
         completedMinutes: 0,
@@ -109,18 +109,19 @@ export function ocrTextToDraft(
         lessonLines.push({ text: title, moduleIndex: modules.length - 1 });
       } else {
         // Lessons before any module heading: hold in an explicit holding module.
-        currentModule = {
+        const holding: CourseDraft['modules'][number] = {
           title: 'Unsorted lessons',
           description: { value: null, provenance: 'unknown' },
           estimatedMinutes: { value: null, provenance: 'unknown' },
           tasks: [task],
         };
-        modules.push(currentModule);
+        currentModule = holding;
+        modules.push(holding);
         lessonLines.push({ text: title, moduleIndex: 0 });
       }
     } else if (!draft.title.value && line.length >= 8 && line.length <= 120) {
       // First plausible standalone line becomes the title candidate.
-      draft.title = { value: line, provenance: 'unverified' };
+      draft.title = { value: line, provenance: 'source_stated' };
     } else {
       unclassifiedLines.push(line);
     }

@@ -20,6 +20,7 @@ import {
 import type { ResearchAnswer, ResearchCourseCandidate } from '../domain/webResearchDomain';
 import { candidateToDraft } from '../domain/researchToDraft';
 import { checkAiAvailability } from '../services/courseExtractionService';
+import { getFirebaseServices } from '../lib/firebase';
 
 type ResearchPhase = 'idle' | 'running' | 'done' | 'error';
 
@@ -49,7 +50,7 @@ export default function WebResearchPage() {
 
     try {
       const { getAI, getGenerativeModel } = await import('firebase/ai');
-      const { app } = await import('../lib/firebase').then((m) => ({ app: m.app }));
+      const { app } = getFirebaseServices();
       const ai = getAI(app);
       const model = getGenerativeModel(ai, { model: 'gemini-3.8-flash' }) as unknown as ResearchGeminiModel;
 

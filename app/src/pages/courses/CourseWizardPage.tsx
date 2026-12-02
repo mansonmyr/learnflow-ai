@@ -18,6 +18,14 @@ import {
 import { recogniseCourseUrl, type RecognitionResult } from '../../domain/providerRecognition';
 import { importGitHubRepository } from '../../domain/githubImporter';
 import { readCoursePage, type ReaderResult } from '../../services/courseUrlReader';
+import {
+    loadAvailability,
+    saveWeeklyWindow,
+    deleteAvailabilityRecord,
+    loadStudyPreferences,
+} from '../../services/plannerRepository';
+import { stepIndexForKey, validateAvailabilityWindow } from '../../domain/wizardSteps';
+import type { WeeklyAvailabilityWindow } from '../../domain/studyPlanner';
 import { ScreenshotImportStage } from './ScreenshotImportStage';
 import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
@@ -97,7 +105,7 @@ export default function CourseWizardPage() {
           setDraft(rebuildDraft(data));
           setSourceChosen(true);
           // Editing starts at the review stage for quick corrections.
-          setStep(4);
+          setStep(7);
         })
         .catch(() => setSaveError('This course could not be loaded.'));
     }
@@ -401,6 +409,18 @@ export default function CourseWizardPage() {
                 setSourceChosen(true);
                 setStep(1);
               }}
+              onScreenshotExtracted={(result) => {
+                sessionStorage.setItem('learnflow-intake-text', result.combinedText);
+                sessionStorage.setItem('learnflow-intake-doc-name', result.fileNames.join(', ').slice(0, 200));
+                setAiText(result.combinedText);
+                setAiState('offer');
+                updateDraft({
+                  sourceType: 'pdf',
+                  sourceDocumentName: result.fileNames.join(', ').slice(0, 200),
+                  importNote: `Imported from ${result.fileNames.length} screenshot(s) via on-device OCR (avg confidence ${result.averageConfidence}%).`,
+                });
+                setStep(1);
+              }}
             />
           )}
 
@@ -409,14 +429,26 @@ export default function CourseWizardPage() {
           )}
 
           {step === 2 && (
-            <StructureStage draft={draft} updateDraft={updateDraft} />
+            <ModuleOutlineStage draft={draft} updateDraft={updateDraft} />
           )}
 
           {step === 3 && (
-            <WorkloadStage draft={draft} setProvenanced={setProvenanced} />
+            <LessonsStage draft={draft} updateDraft={updateDraft} />
           )}
 
           {step === 4 && (
+            <WorkloadStage draft={draft} setProvenanced={setProvenanced} />
+          )}
+
+          {step === 5 && (
+            <TimelineStage draft={draft} setProvenanced={setProvenanced} />
+          )}
+
+          {step === 6 && (
+            <TimetableStage />
+          )}
+
+          {step === 7 && (
             <ReviewStage
               draft={draft}
               mode={mode}
@@ -436,7 +468,7 @@ export default function CourseWizardPage() {
                 ← Back
               </button>
             )}
-            {mode === 'create' && step > 1 && step < 4 && (
+            {mode === 'create' && step > 1 && step < 7 && (
               <button
                 type="button"
                 className="btn btn-ghost"
@@ -507,30 +539,59 @@ export default function CourseWizardPage() {
 
 // ------------------------------------------------------------ Stepper
 
+const STEP_SHORT_LABELS: Record<string, string> = {
+  source: 'Source',
+  basics: 'Basics',
+  modules: 'Modules',
+  lessons: 'Lessons',
+  workload: 'Workload',
+  timeline: 'Timeline',
+  timetable: 'Timetable',
+  review: 'Review',
+};
+
 function Stepper({ step, onJump }: { step: number; onJump: (target: number) => void }) {
   const atReview = step === WIZARD_STEPS.length - 1;
+  const progressPercent = Math.round((step / (WIZARD_STEPS.length - 1)) * 100);
   return (
-    <ol className="glass-stepper wizard-stepper" aria-label="Course creation steps">
-      {WIZARD_STEPS.map((s, index) => {
-        const state = index === step ? 'current' : index < step ? 'done' : 'todo';
-        return (
-          <li key={s.key} className={`stepper-item stepper-${state}`}>
-            <button
-              type="button"
-              className="stepper-btn"
-              disabled={!atReview || index === step}
-              onClick={() => onJump(index)}
-              aria-current={index === step ? 'step' : undefined}
-            >
-              <span className="stepper-dot" aria-hidden="true">
-                {index < step ? '✓' : index + 1}
-              </span>
-              <span className="stepper-label">{s.title}</span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
+    <div className="wizard-stepper-wrap">
+      <p className="wizard-stepper-status">
+        <strong>Step {step + 1} of {WIZARD_STEPS.length}</strong>
+        <span className="muted"> · {WIZARD_STEPS[step].title}</span>
+      </p>
+      <div
+        className="wizard-stepper-bar"
+        role="progressbar"
+        aria-valuenow={step + 1}
+        aria-valuemin={1}
+        aria-valuemax={WIZARD_STEPS.length}
+        aria-label={`Step ${step + 1} of ${WIZARD_STEPS.length}: ${WIZARD_STEPS[step].title}`}
+      >
+        <div className="wizard-stepper-bar-fill" style={{ width: `${progressPercent}%` }} />
+      </div>
+      <ol className="glass-stepper wizard-stepper" aria-label="Course creation steps">
+        {WIZARD_STEPS.map((s, index) => {
+          const state = index === step ? 'current' : index < step ? 'done' : 'todo';
+          return (
+            <li key={s.key} className={`stepper-item stepper-${state}`}>
+              <button
+                type="button"
+                className="stepper-btn"
+                disabled={!atReview || index === step}
+                onClick={() => onJump(index)}
+                aria-current={index === step ? 'step' : undefined}
+                aria-label={`Step ${index + 1}: ${s.title}`}
+              >
+                <span className="stepper-dot" aria-hidden="true">
+                  {index < step ? '✓' : index + 1}
+                </span>
+                <span className="stepper-label">{STEP_SHORT_LABELS[s.key] ?? s.title}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
@@ -556,6 +617,7 @@ type SourceStageProps = {
   clearReader: () => void;
   onUrlSaved: (normalized: string, provider?: string) => void;
   onGitHubImported: (draft: CourseDraft) => void;
+  onScreenshotExtracted: (result: { combinedText: string; averageConfidence: number; lowConfidenceCount: number; fileNames: string[]; failures: { fileName: string; message: string }[] }) => void;
 };
 
 function SourceStage(props: SourceStageProps) {
@@ -564,7 +626,7 @@ function SourceStage(props: SourceStageProps) {
     pdfResult, setPdfResult, onPdfExtracted,
     urlInput, setUrlInput, recognition, setRecognition, onUrlSaved,
     readerResult, readerStage, readerBusy, onReadPage, clearReader,
-    onGitHubImported,
+    onGitHubImported, onScreenshotExtracted,
   } = props;
 
   const [busy, setBusy] = useState(false);
@@ -812,20 +874,7 @@ function SourceStage(props: SourceStageProps) {
       )}
 
       {method === 'screenshot' && (
-        <ScreenshotImportStage
-          onExtracted={(result) => {
-            sessionStorage.setItem('learnflow-intake-text', result.combinedText);
-            sessionStorage.setItem('learnflow-intake-doc-name', result.fileNames.join(', ').slice(0, 200));
-            setAiText(result.combinedText);
-            setAiState('offer');
-            updateDraft({
-              sourceType: 'pdf',
-              sourceDocumentName: result.fileNames.join(', ').slice(0, 200),
-              importNote: `Imported from ${result.fileNames.length} screenshot(s) via on-device OCR (avg confidence ${result.averageConfidence}%).`,
-            });
-            setStep(1);
-          }}
-        />
+        <ScreenshotImportStage onExtracted={onScreenshotExtracted} />
       )}
     </div>
   );
@@ -1384,7 +1433,7 @@ function DetailsStage({
 
 // ------------------------------------------------------------ Stage 3: Structure
 
-function StructureStage({
+function ModuleOutlineStage({
   draft,
   updateDraft,
 }: {
@@ -1515,12 +1564,73 @@ function StructureStage({
             </div>
           </div>
 
-          <TaskListEditor
-            tasks={mod.tasks}
-            onChange={(tasks) => updateModule(index, { tasks })}
-          />
+          <p className="muted">
+            {mod.tasks.length} lesson{mod.tasks.length === 1 ? '' : 's'} — edit them in the next step.
+          </p>
         </fieldset>
       ))}
+    </div>
+  );
+}
+
+/** Stage 4: lessons/assessments for one selected module. */
+function LessonsStage({
+  draft,
+  updateDraft,
+}: {
+  draft: CourseDraft;
+  updateDraft: (patch: Partial<CourseDraft>) => void;
+}) {
+  const { modules } = draft;
+  const [selected, setSelected] = useState(0);
+  const safeIndex = Math.min(selected, Math.max(0, modules.length - 1));
+  const mod = modules[safeIndex];
+
+  const updateModule = (index: number, patch: Partial<ModuleDraft>) => {
+    updateDraft({ modules: modules.map((m, i) => (i === index ? { ...m, ...patch } : m)) });
+  };
+
+  if (!mod) {
+    return (
+      <div className="structure-stage">
+        <p className="muted">
+          No modules yet — go back one step to add the module outline first.
+        </p>
+      </div>
+    );
+  }
+
+  const totalMinutes = mod.tasks.reduce(
+    (sum, t) => sum + (t.estimatedMinutes.value ?? 0),
+    0,
+  );
+
+  return (
+    <div className="structure-stage">
+      {modules.length > 1 && (
+        <div className="field">
+          <label htmlFor="w-lesson-module">Module</label>
+          <select
+            id="w-lesson-module"
+            value={safeIndex}
+            onChange={(e) => setSelected(Number(e.target.value))}
+          >
+            {modules.map((m, i) => (
+              <option key={m.localId ?? i} value={i}>
+                Module {i + 1}: {m.title || '(untitled)'} — {m.tasks.length} lesson{m.tasks.length === 1 ? '' : 's'}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <p className="muted">
+        Module {safeIndex + 1} · {mod.tasks.length} lesson{mod.tasks.length === 1 ? '' : 's'}
+        {totalMinutes > 0 ? ` · ${totalMinutes} min total` : ''}
+      </p>
+      <TaskListEditor
+        tasks={mod.tasks}
+        onChange={(tasks) => updateModule(safeIndex, { tasks })}
+      />
     </div>
   );
 }
@@ -1647,9 +1757,26 @@ function WorkloadStage({
               setProvenanced('weeklyWorkloadMinutes', hours === null ? null : Math.round(hours * 60));
             }}
           />
+          <ProvenanceChip provenance={draft.weeklyWorkloadMinutes.provenance} />
         </div>
       </div>
+      <p className="muted">
+        These are course estimates, not fixed scheduling commitments. Unknown estimates stay blank — nothing is invented.
+      </p>
+    </div>
+  );
+}
 
+/** Stage 6: course dates & prerequisites (optional fields, cross-validated). */
+function TimelineStage({
+  draft,
+  setProvenanced,
+}: {
+  draft: CourseDraft;
+  setProvenanced: (key: ProvenancedKey, value: string | number | null) => void;
+}) {
+  return (
+    <div className="wizard-fields">
       <div className="field-grid">
         <div className="field">
           <label htmlFor="w-start">Course start date</label>
@@ -1702,7 +1829,161 @@ function WorkloadStage({
         />
       </div>
 
-      <p className="muted">Unknown estimates and dates stay blank — nothing is invented.</p>
+      <p className="muted">All fields are optional — dates absent from the course source stay blank.</p>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ Stage 7: Timetable
+
+/**
+ * Weekly study availability — a USER-LEVEL planner preference managed via
+ * the existing planner repository. Never stored inside CourseDraft and
+ * never duplicated per course. Skippable: an empty timetable never blocks
+ * saving a course.
+ */
+function TimetableStage() {
+  const { user } = useAuth();
+  const [windows, setWindows] = useState<WeeklyAvailabilityWindow[]>([]);
+  const [timezone, setTimezone] = useState<string>('');
+  const [weekday, setWeekday] = useState(1);
+  const [start, setStart] = useState('19:00');
+  const [end, setEnd] = useState('21:00');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [windowError, setWindowError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [{ weeklyWindows }, prefs] = await Promise.all([
+          loadAvailability(user.uid),
+          loadStudyPreferences(user.uid),
+        ]);
+        if (cancelled) return;
+        setWindows(weeklyWindows);
+        setTimezone(prefs.timezone);
+      } catch {
+        if (!cancelled) setLoadError('Existing availability could not be loaded. You can continue — manage windows later in Settings.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const handleAdd = async () => {
+    if (!user || busy) return;
+    const validation = validateAvailabilityWindow({ localStart: start, localEnd: end });
+    if (validation.length > 0) {
+      setWindowError(validation[0]);
+      return;
+    }
+    setWindowError(null);
+    setBusy(true);
+    const win: WeeklyAvailabilityWindow = {
+      id: `win-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      weekday,
+      localStart: start,
+      localEnd: end,
+      isActive: true,
+    };
+    try {
+      await saveWeeklyWindow(user.uid, win);
+      setWindows((prev) =>
+        [...prev, win].sort((a, b) => a.weekday - b.weekday || a.localStart.localeCompare(b.localStart)),
+      );
+      setNotice('Study window saved.');
+    } catch {
+      setWindowError('Could not save the study window. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async (id: string) => {
+    if (!user || busy) return;
+    setBusy(true);
+    try {
+      await deleteAvailabilityRecord(user.uid, id);
+      setWindows((prev) => prev.filter((w) => w.id !== id));
+      setNotice('Study window removed.');
+    } catch {
+      setWindowError('Could not remove the study window. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  return (
+    <div className="wizard-fields">
+      <p className="muted">
+        These are your usual study periods across all courses. You can change them later in Settings.
+      </p>
+
+      {loadError && (
+        <div className="state state-notice" role="status">
+          <p>{loadError}</p>
+        </div>
+      )}
+      {notice && (
+        <div className="state state-notice" role="status">
+          <p>{notice}</p>
+        </div>
+      )}
+
+      {windows.length > 0 ? (
+        <ul className="task-view-list" aria-label="Weekly study windows">
+          {windows.map((w) => (
+            <li key={w.id}>
+              <span>
+                <strong>{DAYS[w.weekday] ?? 'Monday'}</strong> · {w.localStart}–{w.localEnd}
+              </span>
+              <span className="wizard-inline-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => void handleRemove(w.id)} disabled={busy}>
+                  Remove
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">No weekly study windows yet. Add one below, or skip this step.</p>
+      )}
+
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor="w-tt-day">Weekday</label>
+          <select id="w-tt-day" value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} disabled={busy}>
+            {DAYS.map((d, i) => (
+              <option key={d} value={i}>{d}</option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="w-tt-start">Start time</label>
+          <input id="w-tt-start" type="time" value={start} onChange={(e) => setStart(e.target.value)} disabled={busy} />
+        </div>
+        <div className="field">
+          <label htmlFor="w-tt-end">End time</label>
+          <input id="w-tt-end" type="time" value={end} onChange={(e) => setEnd(e.target.value)} disabled={busy} />
+        </div>
+      </div>
+      {windowError && (
+        <span className="wizard-validation" role="alert">{windowError}</span>
+      )}
+      <div className="wizard-inline-actions">
+        <button type="button" className="btn btn-secondary" onClick={() => void handleAdd()} disabled={busy}>
+          Add study window
+        </button>
+      </div>
+      {timezone && <p className="muted">Timezone: {timezone}</p>}
+      <p className="muted">You can skip this step — an empty timetable never blocks saving the course.</p>
     </div>
   );
 }
@@ -1723,61 +2004,61 @@ function ReviewStage({
       label: 'Title',
       value: draft.title.value ?? '—',
       provenance: draft.title.provenance,
-      step: 1,
+      step: stepIndexForKey('basics'),
     },
     {
       label: 'Provider',
       value: draft.provider.value ?? 'Not specified',
       provenance: draft.provider.provenance,
-      step: 1,
+      step: stepIndexForKey('basics'),
     },
     {
       label: 'Description',
       value: draft.description.value ? draft.description.value.slice(0, 120) + (draft.description.value.length > 120 ? '…' : '') : 'Not specified',
       provenance: draft.description.provenance,
-      step: 1,
+      step: stepIndexForKey('basics'),
     },
     {
       label: 'Format',
       value: draft.format.value ?? 'Unspecified',
       provenance: draft.format.provenance,
-      step: 1,
+      step: stepIndexForKey('basics'),
     },
     {
       label: 'Language',
       value: draft.language.value ?? 'Unspecified',
       provenance: draft.language.provenance,
-      step: 1,
+      step: stepIndexForKey('basics'),
     },
     {
       label: 'Total estimate',
       value: draft.estimatedTotalMinutes.value !== null ? `${Math.round(draft.estimatedTotalMinutes.value / 60)} hours` : 'No estimate',
       provenance: draft.estimatedTotalMinutes.provenance,
-      step: 3,
+      step: stepIndexForKey('workload'),
     },
     {
       label: 'Weekly workload',
       value: draft.weeklyWorkloadMinutes.value !== null ? `${Math.round(draft.weeklyWorkloadMinutes.value / 60)} hours` : 'No estimate',
       provenance: draft.weeklyWorkloadMinutes.provenance,
-      step: 3,
+      step: stepIndexForKey('workload'),
     },
     {
       label: 'Starts',
       value: draft.startDate.value ?? 'Unknown',
       provenance: draft.startDate.provenance,
-      step: 3,
+      step: stepIndexForKey('timeline'),
     },
     {
       label: 'Ends',
       value: draft.endDate.value ?? 'Unknown',
       provenance: draft.endDate.provenance,
-      step: 3,
+      step: stepIndexForKey('timeline'),
     },
     {
       label: 'Assessment deadline',
       value: draft.assessmentDeadline.value ?? 'Unknown',
       provenance: draft.assessmentDeadline.provenance,
-      step: 3,
+      step: stepIndexForKey('timeline'),
     },
   ];
 
@@ -1788,7 +2069,7 @@ function ReviewStage({
       <div className="glass-inner review-section">
         <div className="review-section-header">
           <h3>Course details</h3>
-          <button type="button" className="link" onClick={() => jumpTo(1)}>Edit</button>
+          <button type="button" className="link" onClick={() => jumpTo(stepIndexForKey('basics'))}>Edit</button>
         </div>
         <dl className="review-list">
           {rows.slice(0, 5).map((row) => (
@@ -1800,7 +2081,7 @@ function ReviewStage({
       <div className="glass-inner review-section">
         <div className="review-section-header">
           <h3>Structure — {draft.modules.length} module{draft.modules.length === 1 ? '' : 's'}, {taskCount} task{taskCount === 1 ? '' : 's'}</h3>
-          <button type="button" className="link" onClick={() => jumpTo(2)}>Edit</button>
+          <button type="button" className="link" onClick={() => jumpTo(stepIndexForKey('modules'))}>Edit</button>
         </div>
         {draft.modules.map((mod, i) => (
           <div key={mod.localId} className="review-module">
@@ -1829,7 +2110,7 @@ function ReviewStage({
       <div className="glass-inner review-section">
         <div className="review-section-header">
           <h3>Workload & timeline</h3>
-          <button type="button" className="link" onClick={() => jumpTo(3)}>Edit</button>
+          <button type="button" className="link" onClick={() => jumpTo(stepIndexForKey('workload'))}>Edit</button>
         </div>
         <dl className="review-list">
           {rows.slice(5).map((row) => (

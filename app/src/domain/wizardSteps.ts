@@ -1,39 +1,91 @@
 /**
  * Course creation wizard step model (pure domain logic, unit-tested).
  *
- * Five stages: source → details → structure → workload → review.
- * Each stage declares its own validation so Continue never lets
- * invalid mandatory data pass silently, while temporary emptiness
- * (e.g. a newly-added module) is tolerated mid-edit and reported
- * precisely.
+ * Eight stages (directive §2):
+ *   source → basics → modules → lessons → workload → timeline → timetable → review
+ *
+ * Each stage declares its own validation so Continue never lets invalid
+ * mandatory data pass silently, while temporary emptiness (e.g. a
+ * newly-added module) is tolerated mid-edit and reported precisely.
+ * Weekly availability (timetable stage) is a user-level planner preference
+ * validated for shape only — never stored in CourseDraft.
  */
 import { draftReadyToConfirm, type CourseDraft } from './courseSchema';
 
 export const WIZARD_STEPS = [
   { key: 'source', title: 'Course source', hint: 'Choose how to bring the course information in.' },
-  { key: 'details', title: 'Course details', hint: 'The basics — title, provider, description.' },
-  { key: 'structure', title: 'Course structure', hint: 'Modules, lessons and assessments.' },
-  { key: 'workload', title: 'Workload & timeline', hint: 'Estimates and dates. Leave unknowns blank.' },
+  { key: 'basics', title: 'Course basics', hint: 'The basics — title, provider, description.' },
+  { key: 'modules', title: 'Module outline', hint: 'Add and organise the course modules.' },
+  { key: 'lessons', title: 'Lessons & assessments', hint: 'Add the lessons inside each module.' },
+  { key: 'workload', title: 'Workload', hint: 'Optional study-time estimates.' },
+  { key: 'timeline', title: 'Timeline & requirements', hint: 'Dates and prerequisites, when the course states them.' },
+  { key: 'timetable', title: 'Study timetable', hint: 'Your usual study periods across all courses.' },
   { key: 'review', title: 'Review & confirm', hint: 'Check everything, then save the course.' },
 ] as const;
 
 export type WizardStepKey = (typeof WIZARD_STEPS)[number]['key'];
-export type WizardStepIndex = 0 | 1 | 2 | 3 | 4;
+export type WizardStepIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/** Stage index for navigation (Review Edit buttons, handoffs). */
+export function stepIndexForKey(key: WizardStepKey): WizardStepIndex {
+  return WIZARD_STEPS.findIndex((s) => s.key === key) as WizardStepIndex;
+}
+
+/** Stage key a Review section should jump to. */
+export const REVIEW_EDIT_TARGETS = {
+  basics: 'basics',
+  modules: 'modules',
+  lessons: 'lessons',
+  workload: 'workload',
+  timeline: 'timeline',
+  timetable: 'timetable',
+} as const satisfies Record<string, WizardStepKey>;
 
 export type StepValidation = {
   canContinue: boolean;
   messages: string[];
 };
 
-/** Which fields each step is responsible for. */
-export function stepIndexForKey(key: WizardStepKey): WizardStepIndex {
-  return WIZARD_STEPS.findIndex((s) => s.key === key) as WizardStepIndex;
+export interface TimelineDraftFields {
+  startDate: string | null;
+  endDate: string | null;
+  targetCompletionDate: string | null;
+}
+
+/** Timeline cross-field validation (stage 6). */
+export function validateTimeline(fields: TimelineDraftFields): string[] {
+  const messages: string[] = [];
+  const { startDate: start, endDate: end, targetCompletionDate: target } = fields;
+  if (start && end && start > end) {
+    messages.push('The end date is before the start date.');
+  }
+  if (start && target && target < start) {
+    messages.push('The target completion date is before the start date.');
+  }
+  return messages;
+}
+
+/** Availability window shape validation (stage 7, optional stage). */
+export function validateAvailabilityWindow(win: {
+  localStart: string;
+  localEnd: string;
+}): string[] {
+  const messages: string[] = [];
+  const timeRe = /^\d{2}:\d{2}$/;
+  if (!timeRe.test(win.localStart) || !timeRe.test(win.localEnd)) {
+    messages.push('Start and end times must be HH:MM.');
+    return messages;
+  }
+  if (win.localEnd <= win.localStart) {
+    messages.push('End time must be after start time.');
+  }
+  return messages;
 }
 
 /**
  * Stage-specific validation. The source stage is validated by the intake
- * UI itself (a source must be chosen before the wizard starts), so this
- * function covers details/structure/workload/review.
+ * UI itself (a source must be chosen before the wizard starts); timetable
+ * is optional and validated only when the learner supplies windows.
  */
 export function validateStep(
   step: WizardStepKey,
@@ -47,7 +99,7 @@ export function validateStep(
         messages: sourceChosen ? [] : ['Choose a source for the course information.'],
       };
 
-    case 'details': {
+    case 'basics': {
       const messages: string[] = [];
       const title = draft.title.value?.trim();
       if (!title) {
@@ -58,45 +110,64 @@ export function validateStep(
       return { canContinue: messages.length === 0, messages };
     }
 
-    case 'structure': {
+    case 'modules': {
       const messages: string[] = [];
-      const taskCount = draft.modules.reduce((sum, m) => sum + m.tasks.length, 0);
-      if (draft.modules.length === 0 && taskCount === 0) {
-        messages.push('Add at least one module or task.');
-      }
       draft.modules.forEach((mod, index) => {
         if (mod.title.trim().length === 0) {
           messages.push(`Module ${index + 1} needs a title.`);
         }
-        mod.tasks.forEach((task, taskIndex) => {
-          if (task.title.trim().length === 0) {
-            messages.push(
-              `Task ${taskIndex + 1} in "${mod.title || `Module ${index + 1}`}" needs a title.`,
-            );
-          }
-        });
       });
       return { canContinue: messages.length === 0, messages };
     }
 
-    case 'workload': {
-      // Estimates and dates are entirely optional — unknowns stay unknown.
-      // Only cross-field sanity is checked.
+    case 'lessons': {
       const messages: string[] = [];
-      const start = draft.startDate.value;
-      const end = draft.endDate.value;
-      if (start && end && start > end) {
-        messages.push('The end date is before the start date.');
+      draft.modules.forEach((mod, index) => {
+        mod.tasks.forEach((task, taskIndex) => {
+          if (task.title.trim().length === 0) {
+            messages.push(
+              `Lesson ${taskIndex + 1} in "${mod.title || `Module ${index + 1}`}" needs a title.`,
+            );
+          }
+        });
+      });
+      if (messages.length === 0 && draft.modules.every((m) => m.tasks.length === 0)) {
+        // Informational only: lesson-less modules remain valid; review-time
+        // readiness still requires at least one module or task overall.
+        messages.push(
+          'Modules without lessons are saved fine, but the planner needs at least one lesson or task to generate study sessions.',
+        );
       }
-      const target = draft.targetCompletionDate.value;
-      if (start && target && target < start) {
-        messages.push('The target completion date is before the start date.');
+      const titleErrors = messages.filter((m) => m.includes('needs a title'));
+      return { canContinue: titleErrors.length === 0, messages };
+    }
+
+    case 'workload': {
+      // Estimates are entirely optional — unknowns stay unknown.
+      return { canContinue: true, messages: [] };
+    }
+
+    case 'timeline': {
+      const messages = validateTimeline({
+        startDate: draft.startDate.value,
+        endDate: draft.endDate.value,
+        targetCompletionDate: draft.targetCompletionDate.value,
+      });
+      const deadline = draft.assessmentDeadline.value;
+      const start = draft.startDate.value;
+      if (start && deadline && deadline < start) {
+        messages.push('The assessment deadline is before the start date.');
       }
       return { canContinue: messages.length === 0, messages };
     }
 
+    case 'timetable': {
+      // Optional: the learner may skip entirely. Existing saved windows are
+      // managed here but never stored inside the course draft.
+      return { canContinue: true, messages: [] };
+    }
+
     case 'review': {
-      // Full save-time readiness applies here.
       const { ready, reasons } = draftReadyToConfirm(draft);
       return { canContinue: ready, messages: reasons };
     }

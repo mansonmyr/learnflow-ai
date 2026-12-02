@@ -12,9 +12,9 @@ import {
 } from './courseSchema';
 import type { ResearchCourseCandidate } from './webResearchDomain';
 
-/** Provenanced helper: value with 'unverified' provenance. */
-function unv(value: string | number | null) {
-  return { value, provenance: 'unverified' as const };
+/** Provenanced helper: value stated by the retrieved page (unverified until reviewed). */
+function unv(value: string | null) {
+  return { value, provenance: 'source_stated' as const };
 }
 
 /**

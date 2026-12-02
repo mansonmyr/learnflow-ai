@@ -92,7 +92,7 @@ describe('candidateToDraft', () => {
     });
     expect(draft.sourceType).toBe('url_reference');
     expect(draft.sourceUrl).toBe('https://a.example.org/ml');
-    expect(draft.title.provenance).toBe('unverified');
+    expect(draft.title.provenance).toBe('source_stated'); // source-derived; review enforced via importNote/missingFields
     expect(draft.modules).toHaveLength(1);
     expect(draft.modules[0].title).toBe('Module 1: Foundations');
     expect(draft.modules[0].tasks.map((t) => t.title)).toEqual(['Lesson 1: Overview', 'Lesson 2: Lab']);

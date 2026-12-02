@@ -12,7 +12,6 @@ import {
   validateScreenshot,
   perceptualHash,
   rotateImage,
-  type OcrOutcome,
   type ScreenshotProgress,
 } from '../../domain/screenshotOcr';
 
@@ -43,7 +42,7 @@ export function ScreenshotImportStage({
   const [progress, setProgress] = useState<ScreenshotProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [validationMessages, setValidationMessages] = useState<string[]>([]);
-  const [duplicateIds, setDuplicateIds] = useState<string[]>([]);
+
   const sessionRef = useRef<OcrSession | null>(null);
   const dragIndex = useRef<number | null>(null);
 
@@ -85,7 +84,6 @@ export function ScreenshotImportStage({
       });
     }
 
-    if (dupIds.length > 0) setDuplicateIds((prev) => [...prev, ...dupIds]);
     setValidationMessages((prev) => [...prev, ...messages]);
     if (newItems.length > 0) setShots((prev) => [...prev, ...newItems]);
   };
@@ -234,6 +232,12 @@ export function ScreenshotImportStage({
           <p>{error}</p>
         </div>
       )}
+
+      <div className="wizard-inline-actions">
+        <button type="button" className="btn btn-primary" onClick={() => void handleExtract()} disabled={busy || shots.length === 0}>
+          {busy ? 'Extracting…' : 'Extract text from screenshots'}
+        </button>
+      </div>
     </div>
   );
 }

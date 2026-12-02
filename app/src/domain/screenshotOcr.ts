@@ -202,12 +202,22 @@ export class OcrSession {
     await worker.setParameters({ preserve_interword_spaces: '1' });
     const { data } = await worker.recognize(file, {}, { text: true });
     if (onProgress) onProgress(100);
-    const words = (data.words ?? [])
-      .filter((w) => typeof w.text === 'string' && w.text.trim().length > 0)
-      .map((w) => ({ text: w.text, confidence: w.confidence ?? 0 }));
+    // tesseract.js v7 nests words under blocks -> paragraphs -> lines.
+    const words: { text: string; confidence: number }[] = [];
+    for (const block of data.blocks ?? []) {
+      for (const paragraph of block.paragraphs ?? []) {
+        for (const line of paragraph.lines ?? []) {
+          for (const word of line.words ?? []) {
+            if (typeof word.text === 'string' && word.text.trim().length > 0) {
+              words.push({ text: word.text, confidence: word.confidence ?? 0 });
+            }
+          }
+        }
+      }
+    }
     const mean =
       words.length > 0
-        ? Math.round(words.reduce((sum, w) => sum + w.confidence, 0) / words.length)
+        ? Math.round(words.reduce((sum: number, w: { confidence: number }) => sum + w.confidence, 0) / words.length)
         : 0;
     return { text: data.text ?? '', confidence: mean, words };
   }

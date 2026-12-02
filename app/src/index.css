@@ -1169,3 +1169,41 @@ html[data-theme="light"] .btn-secondary {
 .chip-ok { background: var(--success-bg); color: var(--success); }
 .chip-draft { background: var(--warning-bg); color: var(--warning); }
 .chip-provenance { background: var(--surface-muted); color: var(--text-muted); }
+
+/* ---------- 8-stage wizard stepper (compact progress) ---------- */
+
+.wizard-stepper-wrap {
+  margin-bottom: 1rem;
+}
+
+.wizard-stepper-status {
+  margin: 0 0 0.35rem;
+  font-size: 0.9rem;
+}
+
+.wizard-stepper-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin-bottom: 0.5rem;
+}
+
+.wizard-stepper-bar-fill {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 3px;
+  transition: width 0.25s ease;
+}
+
+.wizard-stepper-wrap .wizard-stepper {
+  margin-bottom: 0.5rem;
+}
+
+/* Mobile: collapse to bar + status only (labels hidden to avoid crowding) */
+@media (max-width: 640px) {
+  .wizard-stepper-wrap .wizard-stepper {
+    display: none;
+  }
+}

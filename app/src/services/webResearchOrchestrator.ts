@@ -25,16 +25,12 @@ import {
   type ResearchSourceRecord,
   type ResearchCourseCandidate,
 } from '../domain/webResearchDomain';
-import { AI_MODEL_ID, checkAiAvailability } from './courseExtractionService';
+import { checkAiAvailability } from './courseExtractionService';
 import { AiError } from './aiErrors';
 
 export const MAX_TOOL_ROUNDS = 6;
 const MAX_PAGE_CHARS_IN_PROMPT = 6_000;
-const MAX_SEARCH_SNIPPETS_IN_PROMPT = 8;
 
-function researchError(message: string): AiError {
-  return new AiError('INVALID_RESPONSE', message);
-}
 
 export interface ResearchRunResult {
   answer: ResearchAnswer;
@@ -118,7 +114,7 @@ async function executeToolCall(
     'retrieved_page',
     crawl.retrievedAt,
   );
-  return { result: { pagesRetrieved: crawl.pagesRetrieved, pages: crawl.pages }, sourceRecords: records, fetchedPage: null };
+  return { result: { pagesRetrieved: crawl.pages.length, pages: crawl.pages }, sourceRecords: records, fetchedPage: null };
 }
 
 function safeDomain(url: string): string {
@@ -207,7 +203,7 @@ export async function runWebResearch(
       ],
     });
 
-    const parts: FunctionCallPart[] = response.response?.candidates?.[0]?.content?.parts ?? [];
+    const parts: FunctionCallPart[] = (response.response?.candidates?.[0]?.content?.parts ?? []) as FunctionCallPart[];
     const call = parts.find((p) => p.functionCall)?.functionCall;
     const text = parts.map((p) => p.text ?? '').join('');
 
