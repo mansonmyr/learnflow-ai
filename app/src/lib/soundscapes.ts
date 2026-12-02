@@ -561,7 +561,10 @@ export function startSoundscape(
     try {
       master.gain.cancelScheduledValues(ac.currentTime);
       master.gain.setValueAtTime(master.gain.value, ac.currentTime);
-      master.gain.linearRampToValueAtTime(0.06, ac.currentTime + 0.08); // duck
+      master.gain.linearRampToValueAtTime(0.04, ac.currentTime + 0.08); // duck BGM
+      // The bell bypasses the (ducked) BGM master entirely and feeds the
+      // output directly — otherwise it would be scaled by the duck and
+      // rendered inaudible.
       const bellG = ac.createGain();
       bellG.gain.setValueAtTime(0.0001, ac.currentTime);
       const ring = (freq: number, offset: number, amp: number) => {
@@ -580,7 +583,7 @@ export function startSoundscape(
           osc.stop(ac.currentTime + offset + 1.5);
         }
       };
-      bellG.connect(master);
+      bellG.connect(ac.destination);
       ring(659.25, 0, 0.5);    // E5
       ring(523.25, 0.35, 0.55); // C5
       await new Promise((r) => setTimeout(r, dipMs));
