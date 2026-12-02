@@ -18,6 +18,7 @@ import {
 import { recogniseCourseUrl, type RecognitionResult } from '../../domain/providerRecognition';
 import { importGitHubRepository } from '../../domain/githubImporter';
 import { readCoursePage, type ReaderResult } from '../../services/courseUrlReader';
+import { ScreenshotImportStage } from './ScreenshotImportStage';
 import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
 import { AiError } from '../../services/aiErrors';
@@ -80,7 +81,7 @@ export default function CourseWizardPage() {
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
 
   const [pasteText, setPasteText] = useState('');
-  const [sourceMethod, setSourceMethod] = useState<'manual' | 'paste' | 'pdf' | 'url' | 'github' | null>(
+  const [sourceMethod, setSourceMethod] = useState<'manual' | 'paste' | 'pdf' | 'url' | 'github' | 'screenshot' | null>(
     sourceParam === 'manual' || sourceParam === 'pasted_text' || sourceParam === 'pdf' || sourceParam === 'url_reference' || sourceParam === 'github'
       ? (sourceParam === 'pasted_text' ? 'paste' : sourceParam === 'url_reference' ? 'url' : sourceParam === 'pdf' ? 'pdf' : sourceParam === 'github' ? 'github' : 'manual')
       : null,
@@ -536,8 +537,8 @@ function Stepper({ step, onJump }: { step: number; onJump: (target: number) => v
 // ------------------------------------------------------------ Stage 1: Source
 
 type SourceStageProps = {
-  method: 'manual' | 'paste' | 'pdf' | 'url' | 'github' | null;
-  setMethod: (m: 'manual' | 'paste' | 'pdf' | 'url' | 'github') => void;
+  method: 'manual' | 'paste' | 'pdf' | 'url' | 'github' | 'screenshot' | null;
+  setMethod: (m: 'manual' | 'paste' | 'pdf' | 'url' | 'github' | 'screenshot') => void;
   pasteText: string;
   setPasteText: (t: string) => void;
   onPasteContinue: () => void;
@@ -677,6 +678,15 @@ function SourceStage(props: SourceStageProps) {
           <h3>GitHub repository</h3>
           <p>Import modules &amp; lessons from a public repo.</p>
         </button>
+        <button
+          type="button"
+          className={`intake-option glass-controls${method === 'screenshot' ? ' intake-option-active' : ''}`}
+          onClick={() => setMethod('screenshot')}
+        >
+          <span className="intake-icon" aria-hidden="true">◱</span>
+          <h3>Screenshot import</h3>
+          <p>Extract text from course screenshots with on-device OCR.</p>
+        </button>
       </div>
 
       {method === 'manual' && (
@@ -799,6 +809,23 @@ function SourceStage(props: SourceStageProps) {
             </button>
           </div>
         </div>
+      )}
+
+      {method === 'screenshot' && (
+        <ScreenshotImportStage
+          onExtracted={(result) => {
+            sessionStorage.setItem('learnflow-intake-text', result.combinedText);
+            sessionStorage.setItem('learnflow-intake-doc-name', result.fileNames.join(', ').slice(0, 200));
+            setAiText(result.combinedText);
+            setAiState('offer');
+            updateDraft({
+              sourceType: 'pdf',
+              sourceDocumentName: result.fileNames.join(', ').slice(0, 200),
+              importNote: `Imported from ${result.fileNames.length} screenshot(s) via on-device OCR (avg confidence ${result.averageConfidence}%).`,
+            });
+            setStep(1);
+          }}
+        />
       )}
     </div>
   );
