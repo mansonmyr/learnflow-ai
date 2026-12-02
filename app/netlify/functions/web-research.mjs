@@ -261,7 +261,11 @@ async function toolWebSearch(input, fetchFn = fetch) {
       domain
     });
   }
-  return { ok: true, tool: "web_search", data: { sources, resultCount: sources.length } };
+  return {
+    ok: true,
+    tool: "web_search",
+    data: { sources, resultCount: sources.length, creditsUsed: result.payload.creditsUsed ?? null }
+  };
 }
 async function toolFetchWebpage(input, fetchFn = fetch) {
   const check = validateResearchUrl(input.url ?? "");
@@ -316,6 +320,8 @@ async function toolFetchWebpage(input, fetchFn = fetch) {
       httpStatus: statusCode,
       format,
       content: content.slice(0, RESEARCH_LIMITS.MAX_RESPONSE_BYTES),
+      creditsUsed: data?.metadata?.creditsUsed ?? null,
+      scrapeId: data?.metadata?.scrapeId ?? null,
       retrievedAt: (/* @__PURE__ */ new Date()).toISOString()
     }
   };
@@ -342,12 +348,11 @@ async function toolCrawlWebsite(input, fetchFn = fetch) {
   const body = {
     url: check.url.toString(),
     limit: maxPages,
+    maxDiscoveryDepth: maxDepth,
     scrapeOptions: { formats: [format], onlyMainContent: true }
   };
-  const crawlOptions = { maxDepth };
-  if (allowedPaths.length > 0) crawlOptions.includePaths = allowedPaths;
-  if (excludedPaths.length > 0) crawlOptions.excludePaths = excludedPaths;
-  body.crawlOptions = crawlOptions;
+  if (allowedPaths.length > 0) body.includePaths = allowedPaths;
+  if (excludedPaths.length > 0) body.excludePaths = excludedPaths;
   const initiate = await firecrawlRequest("/v2/crawl", body, RESEARCH_LIMITS.TOOL_TIMEOUT_MS, fetchFn);
   if (!initiate.ok) {
     return { ok: false, tool: "crawl_website", reason: initiate.reason, message: initiate.message };
@@ -392,12 +397,141 @@ async function toolCrawlWebsite(input, fetchFn = fetch) {
           depthLimit: maxDepth,
           pagesRetrieved: pages.length,
           pages,
+          creditsUsed: status.creditsUsed ?? null,
           retrievedAt: (/* @__PURE__ */ new Date()).toISOString()
         }
       };
     }
   }
-  return { ok: false, tool: "crawl_website", reason: "timeout", message: "The crawl did not finish within the time budget." };
+  try {
+    await fetchFn(`${firecrawlBaseUrl()}/v2/crawl/${encodeURIComponent(initPayload.id)}`, {
+      method: "DELETE",
+      headers: firecrawlKey() ? { Authorization: `Bearer ${firecrawlKey()}` } : {},
+      signal: AbortSignal.timeout(1e4)
+    });
+  } catch {
+  }
+  return { ok: false, tool: "crawl_website", reason: "timeout", message: "The crawl did not finish within the time budget and the remote job was cancelled." };
+}
+var INTERACT_TIMEOUT_S = 30;
+var INTERACT_WALL_CLOCK_MS = 45e3;
+async function toolInteractScrape(input, fetchFn = fetch) {
+  const scrapeId = (input.scrapeId ?? "").trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(scrapeId)) {
+    return { ok: false, tool: "interact_scrape", reason: "invalid_request", message: "A valid scrapeId from a LearnFlow page retrieval is required." };
+  }
+  const clickPattern = (input.clickLinkText ?? "").trim();
+  if (clickPattern.length > 100) {
+    return { ok: false, tool: "interact_scrape", reason: "invalid_request", message: "The link pattern must be 100 characters or fewer." };
+  }
+  const base = firecrawlBaseUrl();
+  if (!base) {
+    return { ok: false, tool: "interact_scrape", reason: "not_configured", message: "Firecrawl is not configured \u2014 browser interaction is unavailable." };
+  }
+  const readCode = `JSON.stringify({
+  title: await page.title(),
+  url: page.url(),
+  links: await page.evaluate(() => [...document.querySelectorAll('a[href^="/"], a[href^="' + location.origin + '"]')].slice(0, 100).map(a => ({ text: (a.textContent || '').trim().slice(0, 120), href: a.href }))),
+  text: (await page.evaluate(() => document.body ? document.body.innerText.slice(0, 5000) : '')).slice(0, 5000)
+})`;
+  const headers = { "Content-Type": "application/json" };
+  if (firecrawlKey()) headers.Authorization = `Bearer ${firecrawlKey()}`;
+  const startedAt = Date.now();
+  let finalState = null;
+  let sessionTerminated = false;
+  try {
+    if (clickPattern) {
+      const clickBody = JSON.stringify({
+        code: `
+const target = await page.evaluate((pat) => {
+  const links = [...document.querySelectorAll('a[href^="/"], a[href^="' + location.origin + '"]')];
+  return links.find(a => (a.textContent || '').trim().toLowerCase().includes(pat));
+}, ${JSON.stringify(clickPattern.toLowerCase())});
+if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + target.href.replace(location.origin, '') + '"], a[href="' + target.href + '"]'); await page.waitForLoadState('domcontentloaded', { timeout: 10000 }); console.log('CLICKED'); }
+`.trim(),
+        language: "node",
+        timeout: INTERACT_TIMEOUT_S
+      });
+      const clickRes = await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+        method: "POST",
+        headers,
+        body: clickBody,
+        signal: AbortSignal.timeout(INTERACT_TIMEOUT_S * 1e3 + 1e4)
+      });
+      if (!clickRes.ok && clickRes.status !== 200) {
+        const reason = clickRes.status === 429 ? "rate_limited" : clickRes.status === 401 || clickRes.status === 403 ? "auth_failed" : "api_error";
+        return { ok: false, tool: "interact_scrape", reason, message: `The browser interaction failed (HTTP ${clickRes.status}).` };
+      }
+      const clickPayload = await clickRes.json();
+      if (clickPayload.error || clickPayload.exitCode !== null && clickPayload.exitCode !== 0 && clickPayload.exitCode !== void 0) {
+      }
+    }
+    const readRes = await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ code: `console.log(${readCode});`, language: "node", timeout: INTERACT_TIMEOUT_S }),
+      signal: AbortSignal.timeout(INTERACT_TIMEOUT_S * 1e3 + 1e4)
+    });
+    if (!readRes.ok) {
+      const reason = readRes.status === 429 ? "rate_limited" : readRes.status === 401 || readRes.status === 403 ? "auth_failed" : "api_error";
+      return { ok: false, tool: "interact_scrape", reason, message: `Reading the interaction result failed (HTTP ${readRes.status}).` };
+    }
+    const readPayload = await readRes.json();
+    const out = readPayload.stdout ?? readPayload.result ?? "";
+    const jsonStart = out.indexOf("{");
+    const jsonEnd = out.lastIndexOf("}");
+    if (jsonStart >= 0 && jsonEnd > jsonStart) {
+      try {
+        finalState = JSON.parse(out.slice(jsonStart, jsonEnd + 1));
+      } catch {
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timeout|abort/i.test(message)) {
+      return { ok: false, tool: "interact_scrape", reason: "timeout", message: "The browser interaction exceeded its time budget and was stopped." };
+    }
+    return { ok: false, tool: "interact_scrape", reason: "network_error", message: "Could not reach the browser-interaction service." };
+  } finally {
+    try {
+      await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+        method: "DELETE",
+        headers,
+        signal: AbortSignal.timeout(1e4)
+      });
+      sessionTerminated = true;
+    } catch {
+    }
+  }
+  if (Date.now() - startedAt > INTERACT_WALL_CLOCK_MS) {
+    return { ok: false, tool: "interact_scrape", reason: "timeout", message: "The browser interaction exceeded its time budget." };
+  }
+  if (!finalState) {
+    return { ok: false, tool: "interact_scrape", reason: "empty_content", message: "The interaction produced no readable page state." };
+  }
+  const nav = validateResearchUrl(finalState.url);
+  if (!nav.ok) {
+    return { ok: false, tool: "interact_scrape", reason: "policy_restricted", message: "The interaction navigated to an address outside the permitted URL policy. No content was kept." };
+  }
+  if (providerBlocked(nav.url.hostname)) {
+    return { ok: false, tool: "interact_scrape", reason: "policy_restricted", message: "The interaction landed on a provider that prohibits automated retrieval. No content was kept." };
+  }
+  if (!finalState.text.trim() && finalState.links.length === 0) {
+    return { ok: false, tool: "interact_scrape", reason: "empty_content", message: "The interaction produced no readable content." };
+  }
+  return {
+    ok: true,
+    tool: "interact_scrape",
+    data: {
+      scrapeId,
+      url: finalState.url,
+      title: finalState.title || null,
+      links: finalState.links.slice(0, 100),
+      textPreview: finalState.text.slice(0, 5e3),
+      sessionTerminated,
+      retrievedAt: (/* @__PURE__ */ new Date()).toISOString()
+    }
+  };
 }
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -431,18 +565,19 @@ async function handler(request, _context) {
       return json(await toolFetchWebpage(input));
     case "crawl_website":
       return json(await toolCrawlWebsite(input));
+    case "interact_scrape":
+      return json(await toolInteractScrape(input));
     default:
-      return json({ ok: false, reason: "invalid_request", message: "Unknown tool. Use web_search, fetch_webpage or crawl_website." }, 400);
+      return json({ ok: false, reason: "invalid_request", message: "Unknown tool. Use web_search, fetch_webpage, crawl_website or interact_scrape." }, 400);
   }
 }
-var config = { path: "/.netlify/functions/web-research" };
 var web_research_default = handler;
 export {
   RESEARCH_LIMITS,
-  config,
   web_research_default as default,
   toolCrawlWebsite,
   toolFetchWebpage,
+  toolInteractScrape,
   toolWebSearch,
   validateResearchUrl
 };

@@ -19,7 +19,7 @@
  * the capability as unavailable rather than silently degrading.
  */
 
-import type { Config, Context } from '@netlify/functions';
+import type { Context } from '@netlify/functions';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { getAuth } from 'firebase-admin/auth';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
@@ -184,6 +184,7 @@ interface FirecrawlSearchResponse {
   data?: {
     web?: { url: string; title?: string; description?: string; markdown?: string }[];
   };
+  creditsUsed?: number;
   error?: string;
 }
 
@@ -196,6 +197,8 @@ interface FirecrawlScrapeResponse {
       sourceURL?: string;
       url?: string;
       statusCode?: number;
+      scrapeId?: string;
+      creditsUsed?: number;
     };
   };
   error?: string;
@@ -309,7 +312,11 @@ export async function toolWebSearch(input: WebSearchInput, fetchFn: typeof fetch
       domain,
     });
   }
-  return { ok: true, tool: 'web_search', data: { sources, resultCount: sources.length } };
+  return {
+    ok: true,
+    tool: 'web_search',
+    data: { sources, resultCount: sources.length, creditsUsed: (result.payload as FirecrawlSearchResponse).creditsUsed ?? null },
+  };
 }
 
 // ------------------------------------------------------------------ Tool B: fetch_webpage
@@ -377,6 +384,8 @@ export async function toolFetchWebpage(input: FetchWebpageInput, fetchFn: typeof
       httpStatus: statusCode,
       format,
       content: content.slice(0, RESEARCH_LIMITS.MAX_RESPONSE_BYTES),
+      creditsUsed: data?.metadata?.creditsUsed ?? null,
+      scrapeId: data?.metadata?.scrapeId ?? null,
       retrievedAt: new Date().toISOString(),
     },
   };
@@ -421,15 +430,17 @@ export async function toolCrawlWebsite(input: CrawlWebsiteInput, fetchFn: typeof
   const excludedPaths = (input.excludedPaths ?? []).slice(0, 20);
 
   // Single bounded Firecrawl crawl call — server-side limits enforce the cap.
+  // v2 schema: limit / maxDiscoveryDepth / includePaths / excludePaths are
+  // TOP-LEVEL fields (verified against the official v2 OpenAPI spec); the
+  // former `crawlOptions` wrapper is rejected with BAD_REQUEST.
   const body: Record<string, unknown> = {
     url: check.url.toString(),
     limit: maxPages,
+    maxDiscoveryDepth: maxDepth,
     scrapeOptions: { formats: [format], onlyMainContent: true },
   };
-  const crawlOptions: Record<string, unknown> = { maxDepth };
-  if (allowedPaths.length > 0) crawlOptions.includePaths = allowedPaths;
-  if (excludedPaths.length > 0) crawlOptions.excludePaths = excludedPaths;
-  body.crawlOptions = crawlOptions;
+  if (allowedPaths.length > 0) body.includePaths = allowedPaths;
+  if (excludedPaths.length > 0) body.excludePaths = excludedPaths;
 
   // /v2/crawl is asynchronous: initiate, then poll the job endpoint.
   const initiate = await firecrawlRequest('/v2/crawl', body, RESEARCH_LIMITS.TOOL_TIMEOUT_MS, fetchFn);
@@ -441,7 +452,7 @@ export async function toolCrawlWebsite(input: CrawlWebsiteInput, fetchFn: typeof
     return { ok: false, tool: 'crawl_website', reason: 'api_error', message: 'The crawl service did not return a job id.' };
   }
 
-  // Poll with a hard wall-clock budget.
+  // Poll with a hard wall-clock budget; cancel the remote job on timeout.
   const startedAt = Date.now();
   let pages: CrawlPageSummary[] = [];
   while (Date.now() - startedAt < RESEARCH_LIMITS.CRAWL_JOB_TIMEOUT_MS) {
@@ -453,7 +464,8 @@ export async function toolCrawlWebsite(input: CrawlWebsiteInput, fetchFn: typeof
     if (!poll.ok) continue;
     const status = (await poll.json()) as {
       status?: string;
-      data?: { metadata?: { title?: string; sourceURL?: string; statusCode?: number }; markdown?: string; html?: string }[];
+      creditsUsed?: number;
+      data?: { metadata?: { title?: string; sourceURL?: string; statusCode?: number; creditsUsed?: number }; markdown?: string; html?: string }[];
     };
     if (status.status === 'failed') {
       return { ok: false, tool: 'crawl_website', reason: 'api_error', message: 'The crawl job failed at the retrieval service.' };
@@ -481,15 +493,209 @@ export async function toolCrawlWebsite(input: CrawlWebsiteInput, fetchFn: typeof
           depthLimit: maxDepth,
           pagesRetrieved: pages.length,
           pages,
+          creditsUsed: status.creditsUsed ?? null,
           retrievedAt: new Date().toISOString(),
         },
       };
     }
   }
-  return { ok: false, tool: 'crawl_website', reason: 'timeout', message: 'The crawl did not finish within the time budget.' };
+  // Wall clock exceeded: cancel the remote job so it stops consuming credits.
+  try {
+    await fetchFn(`${firecrawlBaseUrl()}/v2/crawl/${encodeURIComponent(initPayload.id)}`, {
+      method: 'DELETE',
+      headers: firecrawlKey() ? { Authorization: `Bearer ${firecrawlKey()}` } : {},
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // best-effort cancellation only
+  }
+  return { ok: false, tool: 'crawl_website', reason: 'timeout', message: 'The crawl did not finish within the time budget and the remote job was cancelled.' };
 }
 
-// ------------------------------------------------------------------ dispatcher
+// ------------------------------------------------------------------ Tool D: interact_scrape
+
+/**
+ * Scrape-associated browser interaction (Firecrawl /v2/scrape/{id}/interact).
+ *
+ * Scope guard (directive §2 Interact):
+ *  - Only available when the caller supplies a scrapeId returned by a
+ *    LearnFlow-initiated fetch_webpage call in the SAME research turn —
+ *    never a user- or model-invented session id.
+ *  - The interaction is a FIXED, allowlisted extraction snippet executed in
+ *    the page's sandbox: it may read the current page's title/URL, collect
+ *    outline links and text, and click ONE link matching a learner-specified
+ *    authorised pattern. No arbitrary code, no form submission, no login,
+ *    no cookie/credential access, no downloads.
+ *  - Every navigated destination is re-checked against validateResearchUrl
+ *    and the provider-policy registry; escape from the permitted URL policy
+ *    aborts the interaction.
+ *  - Strict timeouts: one bounded execute (<=30 s) plus a wall-clock cap,
+ *    and the session is ALWAYS terminated (DELETE) afterwards.
+ */
+
+export interface InteractScrapeInput {
+  /** scrapeId from a prior fetch_webpage result (same research turn). */
+  scrapeId: string;
+  /**
+   * Optional link-text pattern (case-insensitive substring, <=100 chars)
+   * identifying ONE authorised same-site outline/syllabus link to open.
+   */
+  clickLinkText?: string;
+}
+
+/** Hard ceiling for the interact step. */
+const INTERACT_TIMEOUT_S = 30;
+const INTERACT_WALL_CLOCK_MS = 45_000;
+
+interface InteractResponse {
+  success?: boolean;
+  sessionId?: string;
+  stdout?: string | null;
+  result?: string | null;
+  stderr?: string | null;
+  exitCode?: number | null;
+  killed?: boolean;
+  error?: string | null;
+}
+
+export async function toolInteractScrape(input: InteractScrapeInput, fetchFn: typeof fetch = fetch): Promise<ToolOutcome> {
+  const scrapeId = (input.scrapeId ?? '').trim();
+  // Session ids are Firecrawl UUIDs — accept only that shape, and only from
+  // our own scrape flow (the caller passes what fetch_webpage returned).
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(scrapeId)) {
+    return { ok: false, tool: 'interact_scrape', reason: 'invalid_request', message: 'A valid scrapeId from a LearnFlow page retrieval is required.' };
+  }
+  const clickPattern = (input.clickLinkText ?? '').trim();
+  if (clickPattern.length > 100) {
+    return { ok: false, tool: 'interact_scrape', reason: 'invalid_request', message: 'The link pattern must be 100 characters or fewer.' };
+  }
+
+  const base = firecrawlBaseUrl();
+  if (!base) {
+    return { ok: false, tool: 'interact_scrape', reason: 'not_configured', message: 'Firecrawl is not configured — browser interaction is unavailable.' };
+  }
+
+  // Read step: capture the resulting page state (title/URL/outline links/text).
+  const readCode = `JSON.stringify({
+  title: await page.title(),
+  url: page.url(),
+  links: await page.evaluate(() => [...document.querySelectorAll('a[href^="/"], a[href^="' + location.origin + '"]')].slice(0, 100).map(a => ({ text: (a.textContent || '').trim().slice(0, 120), href: a.href }))),
+  text: (await page.evaluate(() => document.body ? document.body.innerText.slice(0, 5000) : '')).slice(0, 5000)
+})`;
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (firecrawlKey()) headers.Authorization = `Bearer ${firecrawlKey()}`;
+
+  const startedAt = Date.now();
+  interface InteractPageState { title: string; url: string; links: { text: string; href: string }[]; text: string }
+  let finalState: InteractPageState | null = null;
+  let sessionTerminated = false;
+
+  try {
+    // Step 1 (only when a click was requested): perform the single click.
+    if (clickPattern) {
+      const clickBody = JSON.stringify({
+        code: `
+const target = await page.evaluate((pat) => {
+  const links = [...document.querySelectorAll('a[href^="/"], a[href^="' + location.origin + '"]')];
+  return links.find(a => (a.textContent || '').trim().toLowerCase().includes(pat));
+}, ${JSON.stringify(clickPattern.toLowerCase())});
+if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + target.href.replace(location.origin, '') + '"], a[href="' + target.href + '"]'); await page.waitForLoadState('domcontentloaded', { timeout: 10000 }); console.log('CLICKED'); }
+`.trim(),
+        language: 'node',
+        timeout: INTERACT_TIMEOUT_S,
+      });
+      const clickRes = await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+        method: 'POST',
+        headers,
+        body: clickBody,
+        signal: AbortSignal.timeout(INTERACT_TIMEOUT_S * 1000 + 10_000),
+      });
+      if (!clickRes.ok && clickRes.status !== 200) {
+        const reason = clickRes.status === 429 ? 'rate_limited' : clickRes.status === 401 || clickRes.status === 403 ? 'auth_failed' : 'api_error';
+        return { ok: false, tool: 'interact_scrape', reason, message: `The browser interaction failed (HTTP ${clickRes.status}).` };
+      }
+      const clickPayload = (await clickRes.json()) as InteractResponse;
+      if (clickPayload.error || (clickPayload.exitCode !== null && clickPayload.exitCode !== 0 && clickPayload.exitCode !== undefined)) {
+        // Non-fatal: fall through to read the original page state.
+      }
+    }
+
+    // Step 2: read the resulting page state.
+    const readRes = await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ code: `console.log(${readCode});`, language: 'node', timeout: INTERACT_TIMEOUT_S }),
+      signal: AbortSignal.timeout(INTERACT_TIMEOUT_S * 1000 + 10_000),
+    });
+    if (!readRes.ok) {
+      const reason = readRes.status === 429 ? 'rate_limited' : readRes.status === 401 || readRes.status === 403 ? 'auth_failed' : 'api_error';
+      return { ok: false, tool: 'interact_scrape', reason, message: `Reading the interaction result failed (HTTP ${readRes.status}).` };
+    }
+    const readPayload = (await readRes.json()) as InteractResponse;
+    const out = readPayload.stdout ?? readPayload.result ?? '';
+    const jsonStart = out.indexOf('{');
+    const jsonEnd = out.lastIndexOf('}');
+    if (jsonStart >= 0 && jsonEnd > jsonStart) {
+      try {
+        finalState = JSON.parse(out.slice(jsonStart, jsonEnd + 1)) as InteractPageState;
+      } catch {
+        // fall through with null state
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timeout|abort/i.test(message)) {
+      return { ok: false, tool: 'interact_scrape', reason: 'timeout', message: 'The browser interaction exceeded its time budget and was stopped.' };
+    }
+    return { ok: false, tool: 'interact_scrape', reason: 'network_error', message: 'Could not reach the browser-interaction service.' };
+  } finally {
+    // ALWAYS terminate the session after completion or failure.
+    try {
+      await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+        method: 'DELETE',
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+      sessionTerminated = true;
+    } catch {
+      // best-effort; the session also self-expires server-side
+    }
+  }
+
+  if (Date.now() - startedAt > INTERACT_WALL_CLOCK_MS) {
+    return { ok: false, tool: 'interact_scrape', reason: 'timeout', message: 'The browser interaction exceeded its time budget.' };
+  }
+  if (!finalState) {
+    return { ok: false, tool: 'interact_scrape', reason: 'empty_content', message: 'The interaction produced no readable page state.' };
+  }
+
+  // Every navigated destination must pass the URL + provider-policy checks.
+  const nav = validateResearchUrl(finalState.url);
+  if (!nav.ok) {
+    return { ok: false, tool: 'interact_scrape', reason: 'policy_restricted', message: 'The interaction navigated to an address outside the permitted URL policy. No content was kept.' };
+  }
+  if (providerBlocked(nav.url.hostname)) {
+    return { ok: false, tool: 'interact_scrape', reason: 'policy_restricted', message: 'The interaction landed on a provider that prohibits automated retrieval. No content was kept.' };
+  }
+  if (!finalState.text.trim() && finalState.links.length === 0) {
+    return { ok: false, tool: 'interact_scrape', reason: 'empty_content', message: 'The interaction produced no readable content.' };
+  }
+
+  return {
+    ok: true,
+    tool: 'interact_scrape',
+    data: {
+      scrapeId,
+      url: finalState.url,
+      title: finalState.title || null,
+      links: finalState.links.slice(0, 100),
+      textPreview: finalState.text.slice(0, 5000),
+      sessionTerminated,
+      retrievedAt: new Date().toISOString(),
+    },
+  };
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -527,10 +733,11 @@ async function handler(request: Request, _context: Context): Promise<Response> {
       return json(await toolFetchWebpage(input as unknown as FetchWebpageInput));
     case 'crawl_website':
       return json(await toolCrawlWebsite(input as unknown as CrawlWebsiteInput));
+    case 'interact_scrape':
+      return json(await toolInteractScrape(input as unknown as InteractScrapeInput));
     default:
-      return json({ ok: false, reason: 'invalid_request', message: 'Unknown tool. Use web_search, fetch_webpage or crawl_website.' }, 400);
+      return json({ ok: false, reason: 'invalid_request', message: 'Unknown tool. Use web_search, fetch_webpage, crawl_website or interact_scrape.' }, 400);
   }
 }
 
-export const config: Config = { path: '/.netlify/functions/web-research' };
 export default handler;

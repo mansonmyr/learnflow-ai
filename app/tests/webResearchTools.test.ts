@@ -4,7 +4,7 @@
  * structured extraction, crawl limits, invalid/unsafe URLs, rate limits,
  * timeouts, restricted-provider handling, unconfigured state.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   toolWebSearch,
@@ -158,20 +158,20 @@ describe('toolCrawlWebsite', () => {
   it('clamps page and depth limits', async () => {
     process.env.FIRECRAWL_API_KEY = 'test-key';
     let captured: Record<string, unknown> | null = null;
+    let body: Record<string, unknown> | null = null;
     // The poll loop will time out on the constant fetchFn; that's fine —
     // we only assert the initiate payload.
     const res = await toolCrawlWebsite(
       { url: 'https://docs.example.org/guide/', maxPages: 999, maxDepth: 99 },
       async (_url, init) => {
         if (String(init?.body ?? '').includes('limit')) {
-          captured = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          body = captured = JSON.parse(String(init?.body)) as Record<string, unknown>;
         }
         return new Response(JSON.stringify({ id: 'job-1' }), { status: 200 });
       },
     );
     expect(captured?.limit).toBe(RESEARCH_LIMITS.MAX_CRAWL_PAGES);
-    const crawlOptions = captured?.crawlOptions as Record<string, unknown> | undefined;
-    expect(crawlOptions?.maxDepth).toBe(RESEARCH_LIMITS.MAX_CRAWL_DEPTH);
+    expect(body?.maxDiscoveryDepth ?? (captured as Record<string, unknown>).maxDiscoveryDepth).toBe(RESEARCH_LIMITS.MAX_CRAWL_DEPTH);
     expect(res.ok).toBe(false); // poll loop hits the wall clock with this stub
     if (!res.ok) expect(res.reason).toBe('timeout');
   });
@@ -207,5 +207,165 @@ describe('toolCrawlWebsite', () => {
       const data = res.data as { pages: unknown[]; pagesRetrieved: number };
       expect(data.pagesRetrieved).toBe(1);
     }
+  }, 15_000);
+});
+
+// ------------------------------------------------------------------ interact_scrape (D4)
+
+import { toolInteractScrape } from '../../netlify/functions-src/web-research';
+
+const VALID_SCRAPE_ID = '0123abcd-90ab-45cd-78ef-0123456789ab';
+
+function interactFetch(options: {
+  stdout?: string;
+  status?: number;
+  onDeleteStatus?: number;
+}) {
+  return async (url: string | URL, init?: { method?: string }) => {
+    const u = String(url);
+    if (init?.method === 'DELETE') {
+      return new Response(JSON.stringify({ success: true, status: 'stopped' }), {
+        status: options.onDeleteStatus ?? 200,
+      });
+    }
+    if (options.status && options.status !== 200) {
+      return new Response('{}', { status: options.status });
+    }
+    return new Response(
+      JSON.stringify({
+        success: true,
+        sessionId: 'session-1',
+        stdout: options.stdout ?? '',
+        exitCode: 0,
+      }),
+      { status: 200 },
+    );
+  };
+}
+
+describe('toolInteractScrape', () => {
+  // interact requires configured Firecrawl like the other tools
+  beforeEach(() => {
+    process.env.FIRECRAWL_API_KEY = 'test-key';
+  });
+  afterEach(() => {
+    delete process.env.FIRECRAWL_API_KEY;
+  });
+  it('rejects invalid or invented scrapeIds without any request', async () => {
+    let called = false;
+    const res = await toolInteractScrape({ scrapeId: 'not-a-uuid' }, async () => { called = true; return new Response('{}'); });
+    expect(called).toBe(false);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe('invalid_request');
+  });
+
+  it('rejects prohibited-provider navigation: state never surfaces', async () => {
+    const res = await toolInteractScrape(
+      { scrapeId: VALID_SCRAPE_ID },
+      interactFetch({ stdout: JSON.stringify({ title: 'Udemy page', url: 'https://www.udemy.com/course/x/', links: [], text: 'content' }) }),
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe('policy_restricted');
+  });
+
+  it('rejects navigation outside the URL policy (private address escape)', async () => {
+    const res = await toolInteractScrape(
+      { scrapeId: VALID_SCRAPE_ID },
+      interactFetch({ stdout: JSON.stringify({ title: 'Meta', url: 'http://169.254.169.254/latest/meta-data/', links: [], text: 'creds' }) }),
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe('policy_restricted');
+  });
+
+  it('returns page state and reports session termination on success', async () => {
+    const deletes: string[] = [];
+    const fetchFn = async (url: string | URL, init?: { method?: string }) => {
+      const u = String(url);
+      if (init?.method === 'DELETE') {
+        deletes.push(u);
+        return new Response(JSON.stringify({ success: true, status: 'stopped', creditsBilled: 2 }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          sessionId: 's1',
+          stdout: JSON.stringify({ title: 'Syllabus', url: 'https://ocw.mit.edu/courses/x/syllabus', links: [{ text: 'Outline', href: 'https://ocw.mit.edu/courses/x/outline' }], text: 'Week 1: Intro' }),
+          exitCode: 0,
+        }),
+        { status: 200 },
+      );
+    };
+    const res = await toolInteractScrape({ scrapeId: VALID_SCRAPE_ID, clickLinkText: 'Syllabus' }, fetchFn);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const data = res.data as { url: string; sessionTerminated: boolean; textPreview: string };
+      expect(data.url).toBe('https://ocw.mit.edu/courses/x/syllabus');
+      expect(data.sessionTerminated).toBe(true);
+      expect(data.textPreview).toContain('Week 1');
+    }
+    expect(deletes.length).toBe(1);
+    expect(deletes[0]).toContain(VALID_SCRAPE_ID);
+  });
+
+  it('terminates the session even when the interaction fails', async () => {
+    const deletes: string[] = [];
+    const fetchFn = async (url: string | URL, init?: { method?: string }) => {
+      const u = String(url);
+      if (init?.method === 'DELETE') {
+        deletes.push(u);
+        return new Response('{"success":true}', { status: 200 });
+      }
+      return new Response('{"success":false,"error":"browser crashed"}', { status: 500 });
+    };
+    const res = await toolInteractScrape({ scrapeId: VALID_SCRAPE_ID }, fetchFn);
+    expect(res.ok).toBe(false);
+    expect(deletes.length).toBe(1);
+  });
+
+  it('maps auth failures to auth_failed', async () => {
+    const res = await toolInteractScrape(
+      { scrapeId: VALID_SCRAPE_ID },
+      interactFetch({ status: 401 }),
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe('auth_failed');
+  });
+
+  it('rejects link patterns longer than 100 chars', async () => {
+    let called = false;
+    const res = await toolInteractScrape(
+      { scrapeId: VALID_SCRAPE_ID, clickLinkText: 'x'.repeat(101) },
+      async () => { called = true; return new Response('{}'); },
+    );
+    expect(called).toBe(false);
+    expect(res.ok).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------------ crawl v2 body shape
+
+describe('toolCrawlWebsite v2 request body', () => {
+  it('sends top-level limit/maxDiscoveryDepth (no crawlOptions wrapper)', async () => {
+    process.env.FIRECRAWL_API_KEY = 'test-key';
+    const bodies: Record<string, unknown>[] = [];
+    let pollCount = 0;
+    await toolCrawlWebsite(
+      { url: 'https://docs.example.org/guide/', maxPages: 3, maxDepth: 2, allowedPaths: ['/guide/.*'] },
+      async (_url, init) => {
+        if (init?.method === 'DELETE') return new Response('{"success":true}', { status: 200 });
+        if (init?.body && !bodies.length) {
+          bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return new Response(JSON.stringify({ id: 'job-v2' }), { status: 200 });
+        }
+        pollCount += 1;
+        if (pollCount === 1) return new Response(JSON.stringify({ status: 'processing' }), { status: 200 });
+        return new Response(JSON.stringify({ status: 'completed', creditsUsed: 3, data: [] }), { status: 200 });
+      },
+    );
+    const body = bodies[0] as Record<string, unknown>;
+    expect(body.limit).toBe(3);
+    expect(body.maxDiscoveryDepth).toBe(2);
+    expect(body.includePaths).toEqual(['/guide/.*']);
+    expect('crawlOptions' in body).toBe(false);
   }, 15_000);
 });

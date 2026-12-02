@@ -156,18 +156,6 @@ export default function CourseWizardPage() {
         }
       }
     } else if (sourceParam === 'manual') {
-      // Web-research handoff: a full draft prepared by the research page.
-      const rawResearch = sessionStorage.getItem('learnflow-intake-research-draft');
-      if (rawResearch) {
-        sessionStorage.removeItem('learnflow-intake-research-draft');
-        try {
-          const parsedResearch = validateCourseDraft(JSON.parse(rawResearch));
-          setDraft(parsedResearch);
-          setSourceChosen(true);
-        } catch {
-          // malformed research draft → plain manual entry
-        }
-      }
       setStep(1);
     }
   }, [mode, sourceParam]);
