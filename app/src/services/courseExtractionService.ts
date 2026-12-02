@@ -81,6 +81,7 @@ export function clearExtractionCache(): void {
 // Typed taxonomy and retry live in aiErrors.ts; re-exported for callers.
 export { AiError, CATEGORY_MESSAGES } from './aiErrors';
 import { AiError, CATEGORY_MESSAGES, classifyAiError, withBackoffRetry } from './aiErrors';
+import { AI_MODEL_IDS, recordProviderHealth } from './courseStructuringProvider';
 
 export type ExtractionInput = {
   /** User-authorised source text (syllabus/outline). */
@@ -181,7 +182,7 @@ async function extractCourseDraftUncached(
   return run;
 }
 
-async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
+async function runExtraction(input: ExtractionInput, forcedModel?: GeminiLikeModel): Promise<CourseDraft> {
   if (!input.userConsent) {
     throw new AiError('AI_SERVER_ERROR', 'The text was not sent: AI extraction requires your explicit confirmation.');
   }
@@ -219,13 +220,17 @@ async function runExtraction(input: ExtractionInput): Promise<CourseDraft> {
   }
 
   let model: GeminiLikeModel;
-  try {
-    const { getAI, getGenerativeModel } = await import('firebase/ai');
-    const { app } = getFirebaseServices();
-    const ai = getAI(app);
-    model = getGenerativeModel(ai, { model: AI_MODEL_ID }) as unknown as GeminiLikeModel;
-  } catch (error) {
-    throw toAiError(error);
+  if (forcedModel) {
+    model = forcedModel;
+  } else {
+    try {
+      const { getAI, getGenerativeModel } = await import('firebase/ai');
+      const { app } = getFirebaseServices();
+      const ai = getAI(app);
+      model = getGenerativeModel(ai, { model: AI_MODEL_ID }) as unknown as GeminiLikeModel;
+    } catch (error) {
+      throw toAiError(error);
+    }
   }
 
   // SchemaRequest shape: the model must return our provenance-wrapped draft
@@ -613,6 +618,32 @@ export async function extractCourseDraft(
   }
 
   const promise = extractCourseDraftUncached(input)
+    .catch(async (primaryError) => {
+      // Stage C fallback: when the PRIMARY model's daily quota is exhausted,
+      // try the lower-cost secondary (gemini-3.5-flash-lite) exactly once.
+      // A quota error on the secondary is reported honestly; no paid model
+      // is ever used.
+      const primaryCategory =
+        primaryError instanceof AiError ? primaryError.category : classifyAiError(primaryError).category;
+      if (
+        primaryCategory !== 'AI_DAILY_QUOTA_EXCEEDED' &&
+        primaryCategory !== 'AI_QUOTA_EXCEEDED'
+      ) {
+        throw primaryError;
+      }
+      recordProviderHealth('gemini-flash', 'quota_exhausted');
+      try {
+        const fallbackDraft = await extractWithModelOverride(input, AI_MODEL_IDS.fallback);
+        recordProviderHealth('gemini-flash-lite', 'available');
+        return fallbackDraft;
+      } catch (fallbackError) {
+        const fallbackCategory =
+          fallbackError instanceof AiError ? fallbackError.category : 'AI_SERVER_ERROR';
+        recordProviderHealth('gemini-flash-lite', fallbackCategory === 'AI_DAILY_QUOTA_EXCEEDED' ? 'quota_exhausted' : 'temporarily_unavailable');
+        // Both models exhausted: surface the honest primary reason.
+        throw primaryError;
+      }
+    })
     .then((draft) => {
       usageTracker.modelRequests += 1;
       extractionCache.set(key, { draft, at: Date.now(), modelRequests: 1 });
@@ -623,4 +654,18 @@ export async function extractCourseDraft(
     });
   dedupMap.set(key, promise as Promise<unknown>);
   return promise;
+}
+
+
+/** Run extraction forcing a specific model id (secondary-model fallback). */
+async function extractWithModelOverride(
+  input: ExtractionInput,
+  modelId: string,
+): Promise<CourseDraft> {
+  const { getAI, getGenerativeModel } = await import('firebase/ai');
+  const { app } = getFirebaseServices();
+  const ai = getAI(app);
+  const forced = getGenerativeModel(ai, { model: modelId }) as unknown as GeminiLikeModel;
+  // Reuse the section pipeline with the forced secondary model.
+  return runExtraction(input, forced);
 }
