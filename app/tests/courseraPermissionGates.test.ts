@@ -133,9 +133,21 @@ describe('coursera wizard-state and permission gates', () => {
   });
 
   it('8. Udemy restrictions unchanged: manual-only capability, no API, server gate decides', async () => {
+    // The server capability gate returns policy_restricted (mocked here);
+    // the client maps it to retrieval_prohibited honestly.
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () =>
+      new Response(
+        JSON.stringify({
+          ok: false,
+          outcome: 'policy_restricted',
+          message: 'udemy.com automated retrieval is not permitted yet (manual_import_only).',
+          url: 'https://www.udemy.com/course/test/',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
     const result = await readCoursePage('https://www.udemy.com/course/test/');
-    // Client pre-check no longer hard-blocks; the server capability gate
-    // returns policy_restricted which maps to retrieval_prohibited.
+    expect(result.ok).toBe(false);
     if (!result.ok) expect(result.status).toBe('retrieval_prohibited');
     expect(adapterFor('www.udemy.com').fetchViaApi).toBeUndefined();
     expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('manual_import_only');
