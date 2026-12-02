@@ -1626,7 +1626,7 @@ async function handler(request) {
     });
   }
   const retrievalAdapter = adapterFor(url.hostname);
-  if (retrievalAdapter.id && retrievalAdapter.capabilities.publicPageReader !== "public_page_reader_allowed") {
+  if (retrievalAdapter.id !== "unknown" && retrievalAdapter.capabilities.publicPageReader !== "public_page_reader_allowed") {
     return json({
       ok: false,
       outcome: "policy_restricted",

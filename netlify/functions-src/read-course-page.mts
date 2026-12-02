@@ -833,7 +833,7 @@ export default async function handler(request: Request): Promise<Response> {
   // scraped. Manual entry, paste and link saving remain fully available.
   const retrievalAdapter = adapterFor(url.hostname);
   if (
-    retrievalAdapter.id &&
+    retrievalAdapter.id !== 'unknown' &&
     retrievalAdapter.capabilities.publicPageReader !== 'public_page_reader_allowed'
   ) {
     return json({
