@@ -111,4 +111,26 @@ describe('user-scoped isolation', () => {
     await assertFails(bob.firestore().doc(`users/${ALICE}/memos/memo-1`).get());
     await assertFails(bob.firestore().doc(`users/${ALICE}/preferences/main`).get());
   });
+
+  it('allows the owner to write and read their own focusSessions (Check E)', async () => {
+    const alice = testEnv.authenticatedContext(ALICE);
+    await assertSucceeds(
+      alice.firestore().doc(`users/${ALICE}/focusSessions/session-1`).set({
+        courseId: 'c1',
+        startedAt: '2026-12-02T09:00:00.000Z',
+        endedAt: '2026-12-02T09:25:00.000Z',
+        plannedMinutes: 25,
+        actualMinutes: 25,
+        status: 'completed',
+      }),
+    );
+    await assertSucceeds(alice.firestore().doc(`users/${ALICE}/focusSessions/session-1`).get());
+  });
+
+  it("denies User A writing into User B's focusSessions (Check E)", async () => {
+    const bob = testEnv.authenticatedContext(BOB);
+    await assertFails(
+      bob.firestore().doc(`users/${ALICE}/focusSessions/session-2`).set({ status: 'hijacked' }),
+    );
+  });
 });

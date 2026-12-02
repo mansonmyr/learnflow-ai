@@ -36,6 +36,12 @@ import {
   saveFocusSession,
   type StoredFocusSession,
 } from '../services/plannerRepository';
+import {
+  enqueueSession,
+  listEntries,
+  syncPending,
+  type OutboxEntry,
+} from '../lib/focusOutbox';
 import type { PlannerTask } from '../domain/studyPlanner';
 
 function fmt(ms: number): string {
@@ -75,6 +81,8 @@ export default function FocusPage() {
   const [completionNotice, setCompletionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<StoredFocusSession[]>([]);
+  const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const [soundOn, setSoundOn] = useState(false);
   const [noiseKind, setNoiseKind] = useState<NoiseKind>('pink');
@@ -111,11 +119,55 @@ export default function FocusPage() {
     };
   }, [user]);
 
+  const runSync = useCallback(async () => {
+    if (!user) return;
+    const { synced } = await syncPending(async (session) => saveFocusSession(user.uid, session));
+    if (synced.length > 0) {
+      const loaded = await loadFocusSessions(user.uid);
+      setSessions(loaded);
+      setSyncNotice(`${synced.length} session record(s) synced to the cloud.`);
+    }
+    setOutbox(await listEntries());
+  }, [user]);
+
+  const recordSession = useCallback((s: PomodoroState, status: 'completed' | 'abandoned', actualMinutes: number): Promise<void> => {
+    if (!user || s.kind !== 'focus' || !s.sessionId) return Promise.resolve();
+    const session: StoredFocusSession = {
+      id: s.sessionId,
+      courseId: s.courseId,
+      courseTitle: s.courseTitle,
+      taskTitle: s.taskTitle,
+      startedAt: new Date(s.startedAt).toISOString(),
+      endedAt: new Date().toISOString(),
+      plannedMinutes: Math.round(s.plannedMs / 60_000),
+      actualMinutes,
+      status,
+    };
+    return enqueueSession(session).then(() => runSync());
+  }, [user, runSync]);
+
   // Restore a persisted active session (refresh survival)
   useEffect(() => {
     const restored = loadPersistedState();
     if (restored) setState(restored);
-  }, []);
+    // Outbox: pending records survive refresh; retry on load
+    void listEntries().then(setOutbox);
+    void runSync();
+  }, [runSync]);
+
+  // Retry sync when back online or the tab becomes visible again
+  useEffect(() => {
+    const onOnline = () => void runSync();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void runSync();
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [runSync]);
 
   // Tick loop: re-render ~4x/sec; remaining time is timestamp-derived.
   useEffect(() => {
@@ -172,28 +224,6 @@ export default function FocusPage() {
     persist(next);
   };
 
-  // Save a focus segment honestly (partial = actual focused minutes)
-  const recordSession = useCallback(async (s: PomodoroState, status: 'completed' | 'abandoned', actualMinutes: number) => {
-    if (!user || s.kind !== 'focus' || !s.sessionId) return;
-    try {
-      await saveFocusSession(user.uid, {
-        id: s.sessionId,
-        courseId: s.courseId,
-        courseTitle: s.courseTitle,
-        taskTitle: s.taskTitle,
-        startedAt: new Date(s.startedAt).toISOString(),
-        endedAt: new Date().toISOString(),
-        plannedMinutes: Math.round(s.plannedMs / 60_000),
-        actualMinutes,
-        status,
-      });
-      const loaded = await loadFocusSessions(user.uid);
-      setSessions(loaded);
-    } catch {
-      setError('Could not save the session record.');
-    }
-  }, [user]);
-
   // Segment completion watcher
   useEffect(() => {
     if (!state || state.pausedAt !== null) return;
@@ -242,9 +272,10 @@ export default function FocusPage() {
         focused > 0
           ? `Session ended early — ${focused} focused minute(s) recorded.`
           : 'Session ended before any focus time was recorded.';
+      const snapshot = state;
       persist(null);
       setCompletionNotice(notice);
-      void recordSession(state, 'abandoned', focused).then(() => {
+      void recordSession(snapshot, 'abandoned', focused).then(() => {
         setError(null);
       }).catch(() => setError('The session record could not be saved yet — it will not appear in history.'));
     } else {
@@ -441,7 +472,29 @@ export default function FocusPage() {
           )}
 
           <h2>Session history</h2>
-          {sessions.length === 0 ? (
+          {syncNotice && <p className="muted" role="status">{syncNotice}</p>}
+          {outbox.filter((e) => e.status !== 'synced').length > 0 && (
+            <ul className="task-view-list" aria-label="Synchronisation queue">
+              {outbox
+                .filter((e) => e.status !== 'synced')
+                .map((e) => (
+                  <li key={e.session.id}>
+                    <span>
+                      <strong>{e.session.taskTitle ?? e.session.courseTitle ?? 'Focus'}</strong>{' '}
+                      <span className="muted">· {e.session.actualMinutes} min</span>
+                    </span>
+                    <span className="chip">
+                      {e.status === 'local_pending'
+                        ? 'Saved locally — awaiting sync'
+                        : e.status === 'syncing'
+                          ? 'Synchronising…'
+                          : 'Synchronisation failed — retry pending'}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          )}
+          {sessions.length === 0 && outbox.filter((e) => e.status !== 'synced').length === 0 ? (
             <p className="muted">No focus sessions recorded yet.</p>
           ) : (
             <ul className="task-view-list">
