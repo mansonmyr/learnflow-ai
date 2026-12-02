@@ -590,18 +590,31 @@ export async function toolInteractScrape(input: InteractScrapeInput, fetchFn: ty
   interface InteractPageState { title: string; url: string; links: { text: string; href: string }[]; text: string }
   let finalState: InteractPageState | null = null;
   let sessionTerminated = false;
+  let navigationConfirmed = !clickPattern; // no navigation requested → trivially confirmed
 
   try {
-    // Step 1 (only when a click was requested): perform the single click.
+    // Step 1 (only when a click was requested): find ONE matching same-site
+    // link via serialisable { text, href } data, click it by exact href, and
+    // CONFIRM the navigation actually happened (URL changed or hash set).
     if (clickPattern) {
       const clickBody = JSON.stringify({
-        code: `
-const target = await page.evaluate((pat) => {
-  const links = [...document.querySelectorAll('a[href^="/"], a[href^="' + location.origin + '"]')];
-  return links.find(a => (a.textContent || '').trim().toLowerCase().includes(pat));
-}, ${JSON.stringify(clickPattern.toLowerCase())});
-if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + target.href.replace(location.origin, '') + '"], a[href="' + target.href + '"]'); await page.waitForLoadState('domcontentloaded', { timeout: 10000 }); console.log('CLICKED'); }
-`.trim(),
+        code: [
+          "const pat = " + JSON.stringify(clickPattern.toLowerCase()) + ";",
+          "const target = await page.evaluate((pat) => {",
+          "  const links = [...document.querySelectorAll('a[href]')]",
+          "    .map(a => ({ text: (a.textContent || '').trim(), href: a.href }))",
+          "    .filter(l => l.href.startsWith(location.origin + '/') || l.href.startsWith(location.origin + '/#') || l.href.includes(location.origin + '/#'));",
+          "  return links.find(l => l.text.toLowerCase().includes(pat)) || null;",
+          "}, pat);",
+          "if (!target) { console.log(JSON.stringify({ clicked: false, reason: 'no_matching_link' })); }",
+          "else {",
+          "  const before = page.url();",
+          "  await page.click('a[href=\'' + target.href + '\']', { timeout: 10000 });",
+          "  await page.waitForLoadState('domcontentloaded', { timeout: 10000 }).catch(() => {});",
+          "  const after = page.url();",
+          "  console.log(JSON.stringify({ clicked: true, before, after, changed: before !== after || after.includes('#') }));",
+          "}",
+        ].join("\n"),
         language: 'node',
         timeout: INTERACT_TIMEOUT_S,
       });
@@ -617,7 +630,17 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
       }
       const clickPayload = (await clickRes.json()) as InteractResponse;
       if (clickPayload.error || (clickPayload.exitCode !== null && clickPayload.exitCode !== 0 && clickPayload.exitCode !== undefined)) {
-        // Non-fatal: fall through to read the original page state.
+        // Non-fatal: fall through to read the original page state, but record
+        // that the requested navigation was NOT confirmed.
+        navigationConfirmed = false;
+      } else {
+        const out = clickPayload.stdout ?? '';
+        try {
+          const parsed = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)) as { clicked?: boolean; changed?: boolean };
+          navigationConfirmed = parsed.clicked === true && parsed.changed === true;
+        } catch {
+          navigationConfirmed = false;
+        }
       }
     }
 
@@ -650,14 +673,15 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
     }
     return { ok: false, tool: 'interact_scrape', reason: 'network_error', message: 'Could not reach the browser-interaction service.' };
   } finally {
-    // ALWAYS terminate the session after completion or failure.
+    // ALWAYS terminate the session after completion or failure, and verify
+    // the DELETE response status.
     try {
-      await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+      const delRes = await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
         method: 'DELETE',
         headers,
         signal: AbortSignal.timeout(10_000),
       });
-      sessionTerminated = true;
+      sessionTerminated = delRes.ok;
     } catch {
       // best-effort; the session also self-expires server-side
     }
@@ -668,6 +692,9 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
   }
   if (!finalState) {
     return { ok: false, tool: 'interact_scrape', reason: 'empty_content', message: 'The interaction produced no readable page state.' };
+  }
+  if (clickPattern && !navigationConfirmed) {
+    return { ok: false, tool: 'interact_scrape', reason: 'empty_content', message: 'syllabus_not_found: the requested link was not found or the navigation did not occur, so no syllabus was reached.' };
   }
 
   // Every navigated destination must pass the URL + provider-policy checks.
@@ -691,6 +718,7 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
       title: finalState.title || null,
       links: finalState.links.slice(0, 100),
       textPreview: finalState.text.slice(0, 5000),
+      navigationConfirmed,
       sessionTerminated,
       retrievedAt: new Date().toISOString(),
     },

@@ -49,6 +49,12 @@ export type ScraperExtractionResult = {
   modules: string[];
   lessons: string[];
   markdown?: string;
+  /** Same-site links from the page (absolute URLs, deduped, capped). */
+  links?: { text: string; href: string }[];
+  /** Heading lines in document order (for scoring + deterministic outline). */
+  headings?: string[];
+  /** Credits the API reported for this operation, when present. */
+  creditsUsed?: number | null;
   error?: string;
 };
 
@@ -56,7 +62,7 @@ function env(name: string): string | undefined {
   return process.env[name];
 }
 
-function extractMarkdownOutline(markdown: string): {
+export function extractMarkdownOutline(markdown: string): {
   title: string | null;
   description: string | null;
   modules: string[];
@@ -164,14 +170,17 @@ export async function extractWithFirecrawl(
 
     const payload = (await response.json()) as {
       success?: boolean;
+      creditsUsed?: number;
       data?: {
         markdown?: string;
         html?: string;
+        links?: { url?: string; text?: string }[];
         metadata?: {
           title?: string;
           description?: string;
           language?: string;
           siteName?: string;
+          statusCode?: number;
         };
       };
     };
@@ -197,6 +206,29 @@ export async function extractWithFirecrawl(
     const htmlExtracted = html ? extractPageContent(html) : null;
     const mdExtracted = md ? extractMarkdownOutline(md) : null;
 
+    // Normalise links: same-site only, absolute, deduped, capped.
+    const origin = (() => { try { return new URL(targetUrl).origin; } catch { return ''; } })();
+    const seen = new Set<string>();
+    const links: { text: string; href: string }[] = [];
+    for (const l of payload.data.links ?? []) {
+      if (!l.url || links.length >= 120) continue;
+      let abs: URL;
+      try { abs = new URL(l.url, targetUrl); } catch { continue; }
+      if (abs.protocol !== 'https:' || abs.origin !== origin) continue;
+      const key = abs.pathname + abs.search;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      links.push({ text: (l.text ?? '').trim().slice(0, 150), href: abs.toString() });
+    }
+
+    // Headings in document order from the markdown (# / ## / ###).
+    const headings = md
+      .split(/\r?\n/)
+      .filter((line) => /^#{1,3}\s+/.test(line))
+      .map((line) => line.replace(/^#{1,3}\s+/, '').replace(/[*_`\[\]]/g, '').trim())
+      .filter(Boolean)
+      .slice(0, 80);
+
     return {
       used: 'firecrawl',
       configured: true,
@@ -213,6 +245,9 @@ export async function extractWithFirecrawl(
       modules: mdExtracted?.modules ?? [],
       lessons: mdExtracted?.lessons ?? [],
       markdown: md,
+      links,
+      headings,
+      creditsUsed: payload.creditsUsed ?? null,
     };
   } catch (err) {
     return {

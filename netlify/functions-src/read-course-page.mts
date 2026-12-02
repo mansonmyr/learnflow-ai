@@ -49,6 +49,12 @@ import {
   extractWithFirecrawl,
   extractWithLlmScraper,
 } from './scraperAdapters';
+import {
+  scoreSyllabusLinks,
+  extractStructureFromMarkdown,
+  mergeStructures,
+  novelFraction,
+} from './syllabusDiscovery';
 
 // ---------------------------------------------------------------- constants
 
@@ -142,6 +148,13 @@ export type ReaderResponse = {
       metadataStorage: string;
       aiProcessing: string;
       distribution: string;
+    };
+    /** Structured syllabus payload for the client draft mapper. */
+    draftOutline?: {
+      modules: { title: string; lessons: { title: string; durationMinutes: number | null }[] }[];
+      sources: string[];
+      pagesRetrieved: number;
+      creditsUsed: number | null;
     };
   };
 };
@@ -810,18 +823,55 @@ export default async function handler(request: Request): Promise<Response> {
     });
   }
 
-  // 7. Retrieve: try Firecrawl first when configured (primary engine for
-  // permitted pages, including JS-rendered pages); fall back cleanly to
-  // built-in SSRF-hardened GET + HTML/JSON-LD extraction.
+  // 7. Retrieve: Firecrawl-first (v2 scrape: markdown + links + headings),
+  // with syllabus discovery — follow at most one highly-scored same-origin
+  // curriculum link (budget: <=5 pages total, depth 1 extra hop). Falls back
+  // cleanly to the built-in SSRF-hardened GET + HTML/JSON-LD extraction.
   const firecrawlResult = await extractWithFirecrawl(url.toString());
   if (firecrawlResult.ok && (firecrawlResult.title || firecrawlResult.description)) {
-    const fcSyllabusFound =
-      firecrawlResult.modules.length >= 1 || firecrawlResult.lessons.length >= 2;
+    const landingStructure = extractStructureFromMarkdown(firecrawlResult.markdown ?? '');
+
+    // --- Syllabus discovery: score links; scrape the best candidate when
+    // the landing page itself lacks a real structure.
+    const retrievedPages: { url: string; structure: ReturnType<typeof extractStructureFromMarkdown> }[] = [
+      { url: url.toString(), structure: landingStructure },
+    ];
+    let syllabusNote = '';
+    if (landingStructure.modules.length === 0 && (firecrawlResult.links?.length ?? 0) > 0) {
+      const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 2);
+      for (const candidate of candidates) {
+        if (retrievedPages.length >= 5) break;
+        // Validate the destination with the same SSRF/policy gate.
+        const dest = validateDestination(candidate.url);
+        if (!dest.ok) continue;
+        const candidateFetch = await extractWithFirecrawl(candidate.url);
+        if (!candidateFetch.ok || !candidateFetch.markdown) continue;
+        const candidateStructure = extractStructureFromMarkdown(candidateFetch.markdown);
+        if (candidateStructure.modules.length === 0 && candidateStructure.orphanLessons.length < 3) continue;
+        // Dedupe: skip when the candidate page is mostly a duplicate of what
+        // we already have (novel content below 15%).
+        const existingText = retrievedPages
+          .map((p) => p.structure.acceptedLines.join(' '))
+          .join(' ');
+        const candidateText = candidateStructure.acceptedLines.join(' ');
+        if (novelFraction(candidateText, existingText) < 0.15) continue;
+        retrievedPages.push({ url: candidate.url, structure: candidateStructure });
+        syllabusNote = ` Syllabus retrieved from ${candidate.url} (link: "${candidate.anchorText}").`;
+        break; // one targeted hop keeps the budget small
+      }
+    }
+
+    const merged = mergeStructures(retrievedPages.map((p) => ({ structure: p.structure, sourceUrl: p.url })));
+    const moduleTitles = merged.modules.map((m) => m.title);
+    const lessonTitles = merged.modules.flatMap((m) => m.lessons.map((l) =>
+      l.durationMinutes !== null ? `${l.title} (${l.durationMinutes} min)` : l.title,
+    ));
+    const fcSyllabusFound = merged.totalLessons >= 2 || merged.modules.length >= 1;
     const fcResponse: ReaderResponse = {
       ok: true,
       outcome: fcSyllabusFound ? 'success' : 'no_syllabus',
       message: fcSyllabusFound
-        ? 'Course page retrieved via Firecrawl. Course information is ready for review.'
+        ? `Course page retrieved via Firecrawl. ${merged.modules.length} module(s) and ${merged.totalLessons} lesson(s) extracted.${syllabusNote}`
         : 'Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.',
       url: url.toString(),
       content: {
@@ -833,12 +883,12 @@ export default async function handler(request: Request): Promise<Response> {
         durationMinutes: { value: null, provenance: 'unverified' },
         learningObjectives: { value: [], provenance: 'unverified' },
         modules: {
-          value: firecrawlResult.modules,
-          provenance: firecrawlResult.modules.length ? 'permitted_public_metadata' : 'unverified',
+          value: moduleTitles,
+          provenance: moduleTitles.length ? 'permitted_public_metadata' : 'unverified',
         },
         lessons: {
-          value: firecrawlResult.lessons,
-          provenance: firecrawlResult.lessons.length ? 'permitted_public_metadata' : 'unverified',
+          value: lessonTitles,
+          provenance: lessonTitles.length ? 'permitted_public_metadata' : 'unverified',
         },
         provider: firecrawlResult.provider,
         hasStructuredData: firecrawlResult.hasStructuredData,
@@ -847,6 +897,17 @@ export default async function handler(request: Request): Promise<Response> {
         retrievalMethod: 'firecrawl',
         retrievalMechanism: 'public_page_reader',
         retrievedAt: new Date().toISOString(),
+        // Structured syllabus payload for the client draft mapper (evidence:
+        // per-module lesson lists with explicit durations, plus source URLs).
+        draftOutline: {
+          modules: merged.modules.map((m) => ({
+            title: m.title,
+            lessons: m.lessons.map((l) => ({ title: l.title, durationMinutes: l.durationMinutes })),
+          })),
+          sources: merged.sources,
+          pagesRetrieved: retrievedPages.length,
+          creditsUsed: firecrawlResult.creditsUsed ?? null,
+        },
         aiProcessingPermitted: false,
         dataUsePermission: 'unverified',
         permissions: {

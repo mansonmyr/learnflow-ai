@@ -397,6 +397,48 @@ export default function CourseWizardPage() {
                 setSourceChosen(true);
                 setStep(1);
               }}
+              onOutlineImported={(outline) => {
+                // Build an editable draft from the retrieved syllabus
+                // (source-stated, never-invented; durations only when
+                // explicitly present). Permissions were checked by the
+                // server before this payload existed.
+                const draftModules: ModuleDraft[] = outline.modules.map((m, i) => ({
+                  localId: nextLocalId('mod'),
+                  title: m.title,
+                  description: { value: null, provenance: 'unknown' },
+                  sortOrder: i,
+                  estimatedMinutes: { value: null, provenance: 'unknown' },
+                  tasks: m.lessons.map((l, j) => ({
+                    localId: nextLocalId('task'),
+                    title: l.title,
+                    sortOrder: j,
+                    estimatedMinutes:
+                      l.durationMinutes !== null
+                        ? ({ value: l.durationMinutes, provenance: 'source_stated' } as const)
+                        : ({ value: null, provenance: 'unknown' } as const),
+                    dueDate: { value: null, provenance: 'unknown' } as const,
+                    sourcePage: null,
+                    sourceUrl: outline.url,
+                    completedMinutes: 0,
+                  })),
+                }));
+                setDraft((d) =>
+                  validateCourseDraft({
+                    ...d,
+                    title: { value: d.title.value, provenance: d.title.provenance },
+                    sourceType: 'url_reference',
+                    sourceUrl: outline.url,
+                    importNote: `Syllabus imported from ${outline.url} via ${outline.retrievalMethod}${outline.retrievedAt ? ` on ${new Date(outline.retrievedAt).toLocaleDateString()}` : ''}. Review every module and lesson against the source before saving.`,
+                    modules: draftModules,
+                    assumptions: [
+                      'Module and lesson titles come from the retrieved syllabus page(s): ' + outline.sources.join(', '),
+                      'Durations are kept only where the source stated them; everything else stays unknown.',
+                    ],
+                  }),
+                );
+                setSourceChosen(true);
+                setStep(1); // Basics stage: review title/description, then continue through the stages
+              }}
               onScreenshotExtracted={(result) => {
                 sessionStorage.setItem('learnflow-intake-text', result.combinedText);
                 sessionStorage.setItem('learnflow-intake-doc-name', result.fileNames.join(', ').slice(0, 200));
@@ -605,6 +647,7 @@ type SourceStageProps = {
   clearReader: () => void;
   onUrlSaved: (normalized: string, provider?: string) => void;
   onGitHubImported: (draft: CourseDraft) => void;
+  onOutlineImported: (outline: { modules: { title: string; lessons: { title: string; durationMinutes: number | null }[] }[]; sources: string[]; url: string; retrievalMethod: string; retrievedAt: string | null }) => void;
   onScreenshotExtracted: (result: { combinedText: string; averageConfidence: number; lowConfidenceCount: number; fileNames: string[]; failures: { fileName: string; message: string }[] }) => void;
 };
 
@@ -614,7 +657,7 @@ function SourceStage(props: SourceStageProps) {
     pdfResult, setPdfResult, onPdfExtracted,
     urlInput, setUrlInput, recognition, setRecognition, onUrlSaved,
     readerResult, readerStage, readerBusy, onReadPage, clearReader,
-    onGitHubImported, onScreenshotExtracted,
+    onGitHubImported, onOutlineImported, onScreenshotExtracted,
   } = props;
 
   const [busy, setBusy] = useState(false);
@@ -812,6 +855,7 @@ function SourceStage(props: SourceStageProps) {
           onUrlSaved={onUrlSaved}
           setPasteText={setPasteText}
           onPasteContinue={onPasteContinue}
+          onOutlineImported={onOutlineImported}
         />
       )}
 
@@ -883,6 +927,7 @@ function UrlImportStage({
   onUrlSaved,
   setPasteText,
   onPasteContinue,
+  onOutlineImported,
 }: {
   urlInput: string;
   setUrlInput: (u: string) => void;
@@ -896,6 +941,7 @@ function UrlImportStage({
   onUrlSaved: (normalized: string, provider?: string) => void;
   setPasteText: (t: string) => void;
   onPasteContinue: (overrideText?: string) => void;
+  onOutlineImported: (outline: { modules: { title: string; lessons: { title: string; durationMinutes: number | null }[] }[]; sources: string[]; url: string; retrievalMethod: string; retrievedAt: string | null }) => void;
 }) {
   // User-assisted fields, preserved while the user works in this stage.
   const [courseTitle, setCourseTitle] = useState('');
@@ -925,6 +971,7 @@ function UrlImportStage({
           onUrlSaved={onUrlSaved}
           setPasteText={setPasteText}
           onPasteContinue={onPasteContinue}
+          onOutlineImported={onOutlineImported}
         />
       </div>
     );
@@ -1142,11 +1189,13 @@ function ReaderResultPanel({
   onUrlSaved,
   setPasteText,
   onPasteContinue,
+  onOutlineImported,
 }: {
   result: Extract<ReaderResult, { ok: true }>;
   onUrlSaved: (normalized: string, provider?: string) => void;
   setPasteText: (t: string) => void;
   onPasteContinue: (overrideText?: string) => void;
+  onOutlineImported: (outline: { modules: { title: string; lessons: { title: string; durationMinutes: number | null }[] }[]; sources: string[]; url: string; retrievalMethod: string; retrievedAt: string | null }) => void;
 }) {
   const { metadata } = result;
   const [editedTitle, setEditedTitle] = useState(metadata.title ?? '');
@@ -1259,19 +1308,57 @@ function ReaderResultPanel({
         <div className="field">
           <label>
             Course outline {result.syllabusFound ? '' : '(no syllabus vocabulary detected)'}
+            {metadata.draftOutline && (
+              <span className="muted"> · {metadata.draftOutline.pagesRetrieved} page(s) · sources: {metadata.draftOutline.sources.join(', ')}</span>
+            )}
           </label>
           <ul className="task-view-list">
-            {metadata.modules.map((m) => (
-              <li key={`m-${m}`}><span className="task-view-title">{m}</span> {badge(prov.modules)}</li>
-            ))}
-            {metadata.lessons.map((l) => (
-              <li key={`l-${l}`}><span className="task-view-title">{l}</span> {badge(prov.lessons)}</li>
-            ))}
+            {metadata.draftOutline
+              ? metadata.draftOutline.modules.map((m, mi) => (
+                  <li key={`dm-${mi}`}>
+                    <span className="task-view-title"><strong>{m.title}</strong></span>
+                    <ul className="task-view-list">
+                      {m.lessons.map((l, li) => (
+                        <li key={`dl-${mi}-${li}`}>
+                          <span className="task-view-title">{l.title}</span>
+                          <span className="task-view-meta muted">{l.durationMinutes !== null ? `${l.durationMinutes} min` : 'no estimate'} · {prov.modules === 'permitted_public_metadata' ? 'source-stated' : 'unverified'}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))
+              : (
+                <>
+                  {metadata.modules.map((m) => (
+                    <li key={`m-${m}`}><span className="task-view-title">{m}</span> {badge(prov.modules)}</li>
+                  ))}
+                  {metadata.lessons.map((l) => (
+                    <li key={`l-${l}`}><span className="task-view-title">{l}</span> {badge(prov.lessons)}</li>
+                  ))}
+                </>
+              )}
           </ul>
         </div>
       )}
 
       <div className="wizard-inline-actions">
+        {metadata.draftOutline && metadata.draftOutline.modules.length > 0 && metadata.metadataStoragePermitted && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() =>
+              onOutlineImported({
+                modules: metadata.draftOutline!.modules,
+                sources: metadata.draftOutline!.sources,
+                url: metadata.url,
+                retrievalMethod: metadata.retrievalMethod,
+                retrievedAt: metadata.retrievedAt,
+              })
+            }
+          >
+            Import this outline as an editable draft →
+          </button>
+        )}
         {!editable && (
           <button
             type="button"

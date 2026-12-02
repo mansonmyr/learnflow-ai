@@ -439,16 +439,27 @@ async function toolInteractScrape(input, fetchFn = fetch) {
   const startedAt = Date.now();
   let finalState = null;
   let sessionTerminated = false;
+  let navigationConfirmed = !clickPattern;
   try {
     if (clickPattern) {
       const clickBody = JSON.stringify({
-        code: `
-const target = await page.evaluate((pat) => {
-  const links = [...document.querySelectorAll('a[href^="/"], a[href^="' + location.origin + '"]')];
-  return links.find(a => (a.textContent || '').trim().toLowerCase().includes(pat));
-}, ${JSON.stringify(clickPattern.toLowerCase())});
-if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + target.href.replace(location.origin, '') + '"], a[href="' + target.href + '"]'); await page.waitForLoadState('domcontentloaded', { timeout: 10000 }); console.log('CLICKED'); }
-`.trim(),
+        code: [
+          "const pat = " + JSON.stringify(clickPattern.toLowerCase()) + ";",
+          "const target = await page.evaluate((pat) => {",
+          "  const links = [...document.querySelectorAll('a[href]')]",
+          "    .map(a => ({ text: (a.textContent || '').trim(), href: a.href }))",
+          "    .filter(l => l.href.startsWith(location.origin + '/') || l.href.startsWith(location.origin + '/#') || l.href.includes(location.origin + '/#'));",
+          "  return links.find(l => l.text.toLowerCase().includes(pat)) || null;",
+          "}, pat);",
+          "if (!target) { console.log(JSON.stringify({ clicked: false, reason: 'no_matching_link' })); }",
+          "else {",
+          "  const before = page.url();",
+          "  await page.click('a[href='' + target.href + '']', { timeout: 10000 });",
+          "  await page.waitForLoadState('domcontentloaded', { timeout: 10000 }).catch(() => {});",
+          "  const after = page.url();",
+          "  console.log(JSON.stringify({ clicked: true, before, after, changed: before !== after || after.includes('#') }));",
+          "}"
+        ].join("\n"),
         language: "node",
         timeout: INTERACT_TIMEOUT_S
       });
@@ -464,6 +475,15 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
       }
       const clickPayload = await clickRes.json();
       if (clickPayload.error || clickPayload.exitCode !== null && clickPayload.exitCode !== 0 && clickPayload.exitCode !== void 0) {
+        navigationConfirmed = false;
+      } else {
+        const out2 = clickPayload.stdout ?? "";
+        try {
+          const parsed = JSON.parse(out2.slice(out2.indexOf("{"), out2.lastIndexOf("}") + 1));
+          navigationConfirmed = parsed.clicked === true && parsed.changed === true;
+        } catch {
+          navigationConfirmed = false;
+        }
       }
     }
     const readRes = await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
@@ -494,12 +514,12 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
     return { ok: false, tool: "interact_scrape", reason: "network_error", message: "Could not reach the browser-interaction service." };
   } finally {
     try {
-      await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
+      const delRes = await fetchFn(`${base}/v2/scrape/${encodeURIComponent(scrapeId)}/interact`, {
         method: "DELETE",
         headers,
         signal: AbortSignal.timeout(1e4)
       });
-      sessionTerminated = true;
+      sessionTerminated = delRes.ok;
     } catch {
     }
   }
@@ -508,6 +528,9 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
   }
   if (!finalState) {
     return { ok: false, tool: "interact_scrape", reason: "empty_content", message: "The interaction produced no readable page state." };
+  }
+  if (clickPattern && !navigationConfirmed) {
+    return { ok: false, tool: "interact_scrape", reason: "empty_content", message: "syllabus_not_found: the requested link was not found or the navigation did not occur, so no syllabus was reached." };
   }
   const nav = validateResearchUrl(finalState.url);
   if (!nav.ok) {
@@ -528,6 +551,7 @@ if (!target) { console.log('NO_MATCH'); } else { await page.click('a[href="' + t
       title: finalState.title || null,
       links: finalState.links.slice(0, 100),
       textPreview: finalState.text.slice(0, 5e3),
+      navigationConfirmed,
       sessionTerminated,
       retrievedAt: (/* @__PURE__ */ new Date()).toISOString()
     }

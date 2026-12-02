@@ -279,19 +279,20 @@ describe('toolInteractScrape', () => {
 
   it('returns page state and reports session termination on success', async () => {
     const deletes: string[] = [];
+    let step = 0;
     const fetchFn = async (url: string | URL, init?: { method?: string }) => {
       const u = String(url);
       if (init?.method === 'DELETE') {
         deletes.push(u);
         return new Response(JSON.stringify({ success: true, status: 'stopped', creditsBilled: 2 }), { status: 200 });
       }
+      step += 1;
+      // Step 1 = click: report a confirmed navigation; step 2 = read state.
+      const stdout = step === 1
+        ? JSON.stringify({ clicked: true, before: 'https://ocw.mit.edu/courses/x/', after: 'https://ocw.mit.edu/courses/x/syllabus', changed: true })
+        : JSON.stringify({ title: 'Syllabus', url: 'https://ocw.mit.edu/courses/x/syllabus', links: [{ text: 'Outline', href: 'https://ocw.mit.edu/courses/x/outline' }], text: 'Week 1: Intro' });
       return new Response(
-        JSON.stringify({
-          success: true,
-          sessionId: 's1',
-          stdout: JSON.stringify({ title: 'Syllabus', url: 'https://ocw.mit.edu/courses/x/syllabus', links: [{ text: 'Outline', href: 'https://ocw.mit.edu/courses/x/outline' }], text: 'Week 1: Intro' }),
-          exitCode: 0,
-        }),
+        JSON.stringify({ success: true, sessionId: 's1', stdout, exitCode: 0 }),
         { status: 200 },
       );
     };

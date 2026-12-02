@@ -63,6 +63,13 @@ export type ExtractedCourseMetadata = {
   dataUsePermission: string;
   /** May API-derived metadata be stored? (independent of AI permission) */
   metadataStoragePermitted: boolean;
+  /** Structured syllabus payload (Firecrawl v2 path) for the draft mapper. */
+  draftOutline?: {
+    modules: { title: string; lessons: { title: string; durationMinutes: number | null }[] }[];
+    sources: string[];
+    pagesRetrieved: number;
+    creditsUsed: number | null;
+  };
   /** Per-facet permission model from the provider connector. */
   permissions: {
     officialApiAuthorisation: string;
@@ -343,6 +350,12 @@ export async function readCoursePage(
         aiProcessing: string;
         distribution: string;
       };
+      draftOutline?: {
+        modules: { title: string; lessons: { title: string; durationMinutes: number | null }[] }[];
+        sources: string[];
+        pagesRetrieved: number;
+        creditsUsed: number | null;
+      };
     };
   };
 
@@ -437,6 +450,7 @@ export async function readCoursePage(
       aiProcessingPermitted: content.aiProcessingPermitted,
       dataUsePermission: content.dataUsePermission,
       metadataStoragePermitted: content.permissions.metadataStorage === 'granted',
+      draftOutline: content.draftOutline,
       permissions: content.permissions,
       provenance: {
         title: content.title.provenance,
