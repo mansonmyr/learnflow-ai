@@ -1425,3 +1425,72 @@ html[data-theme="light"] .btn-secondary {
   .day-timeline-hours { width: 44px; }
   .day-block { font-size: 0.68rem; padding: 3px 6px; }
 }
+
+/* ---------- Focus Mode (Stage D) ---------- */
+
+.focus-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+.focus-main { text-align: center; }
+
+.focus-kind {
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin: 1rem 0 0.25rem;
+}
+
+.focus-timer {
+  font-size: clamp(3rem, 10vw, 5rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+
+.focus-progress {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(120, 130, 155, 0.2);
+  overflow: hidden;
+  margin: 0.75rem auto;
+  max-width: 320px;
+}
+
+.focus-progress-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.3s linear;
+}
+
+.focus-controls { justify-content: center; margin: 1rem 0; }
+
+.focus-presets {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.6rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  text-align: left;
+}
+
+.focus-presets legend { font-weight: 600; padding: 0 0.4rem; }
+
+.focus-secondary h2 { margin-top: 0.75rem; }
+
+.focus-sound {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+}
+
+@media (max-width: 768px) {
+  .focus-grid { grid-template-columns: 1fr; }
+  .focus-timer { font-size: clamp(2.6rem, 16vw, 4rem); }
+}

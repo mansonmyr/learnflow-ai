@@ -1,16 +1,457 @@
-import { EmptyState } from '../components/ui/EmptyState';
+/**
+ * Focus Mode — Pomodoro workspace (directive §7–11).
+ *
+ * Timer: timestamp-derived remaining time; localStorage persistence across
+ * refreshes; Firestore focusSessions for completed/partial segments
+ * (honest actual-minutes accounting). Audio: procedural noise via
+ * focusEngine.startAudio, started only by explicit user action, stopped on
+ * pause/unmount/error.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { useAuth } from '../auth/AuthContext';
+import {
+  CYCLES_BEFORE_LONG_BREAK,
+  LONG_BREAK_DEFAULT_MIN,
+  PRESETS,
+  isExpired,
+  isPaused,
+  loadPersistedState,
+  nextSegment,
+  pause as pauseSegment,
+  persistState,
+  remainingMs,
+  resume as resumeSegment,
+  startSegment,
+  startAudio,
+  type AudioHandle,
+  type NoiseKind,
+  type PomodoroState,
+  type SessionKind,
+} from '../lib/focusEngine';
+import {
+  listAllPlannerTasks,
+  loadFocusSessions,
+  saveFocusSession,
+  type StoredFocusSession,
+} from '../services/plannerRepository';
+import type { PlannerTask } from '../domain/studyPlanner';
+
+function fmt(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+const NOISES: { kind: NoiseKind; label: string }[] = [
+  { kind: 'white', label: 'White noise' },
+  { kind: 'pink', label: 'Pink noise' },
+  { kind: 'brown', label: 'Brown noise' },
+  { kind: 'ambient', label: 'Ambient tone' },
+];
+
+const KIND_LABELS: Record<SessionKind, string> = {
+  focus: 'Focus',
+  short_break: 'Short Break',
+  long_break: 'Long Break',
+};
 
 export default function FocusPage() {
+  const { user } = useAuth();
+  const [tasks, setTasks] = useState<PlannerTask[]>([]);
+  const [courses, setCourses] = useState<{ courseId: string; title: string }[]>([]);
+  const [selectedCourse, setSelectedCourse] = useState<string>('');
+  const [selectedTaskId, setSelectedTaskId] = useState<string>('');
+
+  const [preset, setPreset] = useState<'classic' | 'extended' | 'custom'>('classic');
+  const [customFocusMin, setCustomFocusMin] = useState(35);
+  const [customBreakMin, setCustomBreakMin] = useState(8);
+  const longBreakMin = LONG_BREAK_DEFAULT_MIN;
+
+  const [state, setState] = useState<PomodoroState | null>(null);
+  const [, forceTick] = useState(0);
+  const [completionNotice, setCompletionNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<StoredFocusSession[]>([]);
+
+  const [soundOn, setSoundOn] = useState(false);
+  const [noiseKind, setNoiseKind] = useState<NoiseKind>('pink');
+  const [volume, setVolume] = useState(0.35);
+  const [muted, setMuted] = useState(false);
+  const audioRef = useRef<AudioHandle | null>(null);
+  const [soundOpen, setSoundOpen] = useState(false);
+
+  const stateRef = useRef<PomodoroState | null>(null);
+  stateRef.current = state;
+
+  // Load tasks + sessions
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [loadedTasks, loadedSessions] = await Promise.all([
+          listAllPlannerTasks(user.uid),
+          loadFocusSessions(user.uid),
+        ]);
+        if (cancelled) return;
+        setTasks(loadedTasks.filter((t) => t.status !== 'completed'));
+        setSessions(loadedSessions);
+        const courseMap = new Map<string, string>();
+        for (const t of loadedTasks) courseMap.set(t.courseId, t.courseTitle);
+        setCourses([...courseMap.entries()].map(([courseId, title]) => ({ courseId, title })));
+      } catch {
+        if (!cancelled) setError('Could not load your courses and sessions.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // Restore a persisted active session (refresh survival)
+  useEffect(() => {
+    const restored = loadPersistedState();
+    if (restored) setState(restored);
+  }, []);
+
+  // Tick loop: re-render ~4x/sec; remaining time is timestamp-derived.
+  useEffect(() => {
+    if (!state) return;
+    const t = setInterval(() => forceTick((n) => n + 1), 250);
+    return () => clearInterval(t);
+  }, [state]);
+
+  const persist = useCallback((s: PomodoroState | null) => {
+    setState(s);
+    persistState(s);
+  }, []);
+
+  const stopAudio = useCallback(() => {
+    const handle = audioRef.current;
+    audioRef.current = null;
+    setSoundOn(false);
+    if (handle) void handle.stop();
+  }, []);
+
+  // Unmount: stop audio, persist state
+  useEffect(() => {
+    return () => {
+      const handle = audioRef.current;
+      audioRef.current = null;
+      if (handle) void handle.stop();
+      persistState(stateRef.current);
+    };
+  }, []);
+
+  const selectedTask = useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [tasks, selectedTaskId],
+  );
+  const courseTitle = useMemo(
+    () => courses.find((c) => c.courseId === selectedCourse)?.title ?? null,
+    [courses, selectedCourse],
+  );
+
+  const focusMinutes = preset === 'classic' ? PRESETS.classic.focusMin : preset === 'extended' ? PRESETS.extended.focusMin : customFocusMin;
+  const breakMinutes = preset === 'classic' ? PRESETS.classic.shortBreakMin : preset === 'extended' ? PRESETS.extended.shortBreakMin : customBreakMin;
+
+  const startFocus = () => {
+    setError(null);
+    const now = Date.now();
+    const sessionId = `fs-${now}-${Math.random().toString(36).slice(2, 8)}`;
+    const next = startSegment('focus', focusMinutes * 60_000, {
+      courseId: selectedCourse || null,
+      courseTitle,
+      taskTitle: selectedTask?.title ?? null,
+      completedFocusCycles: state?.completedFocusCycles ?? 0,
+      sessionId,
+    }, now);
+    persist(next);
+  };
+
+  // Save a focus segment honestly (partial = actual focused minutes)
+  const recordSession = useCallback(async (s: PomodoroState, status: 'completed' | 'abandoned', actualMinutes: number) => {
+    if (!user || s.kind !== 'focus' || !s.sessionId) return;
+    try {
+      await saveFocusSession(user.uid, {
+        id: s.sessionId,
+        courseId: s.courseId,
+        courseTitle: s.courseTitle,
+        taskTitle: s.taskTitle,
+        startedAt: new Date(s.startedAt).toISOString(),
+        endedAt: new Date().toISOString(),
+        plannedMinutes: Math.round(s.plannedMs / 60_000),
+        actualMinutes,
+        status,
+      });
+      const loaded = await loadFocusSessions(user.uid);
+      setSessions(loaded);
+    } catch {
+      setError('Could not save the session record.');
+    }
+  }, [user]);
+
+  // Segment completion watcher
+  useEffect(() => {
+    if (!state || state.pausedAt !== null) return;
+    if (!isExpired(state, Date.now())) return;
+    (async () => {
+      const now = Date.now();
+      if (state.kind === 'focus') {
+        await recordSession(state, 'completed', Math.round(state.plannedMs / 60_000));
+        const next = nextSegment(state, longBreakMin);
+        const plannedMs =
+          next.kind === 'short_break' ? breakMinutes * 60_000 : next.plannedMs;
+        setCompletionNotice(
+          next.kind === 'long_break'
+            ? `Great cycle ${next.completedFocusCycles} — take a long break (${longBreakMin} min).`
+            : `Focus session complete — take a ${breakMinutes}-minute break.`,
+        );
+        persist(startSegment(next.kind, plannedMs, {
+          courseId: state.courseId,
+          courseTitle: state.courseTitle,
+          taskTitle: state.taskTitle,
+          completedFocusCycles: next.completedFocusCycles,
+        }, now));
+      } else {
+        setCompletionNotice('Break finished — start another focus session when ready.');
+        persist(null);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
+  const handlePauseResume = () => {
+    if (!state) return;
+    const now = Date.now();
+    persist(isPaused(state) ? resumeSegment(state, now) : pauseSegment(state, now));
+  };
+
+  const handleEnd = async () => {
+    if (!state) return;
+    const now = Date.now();
+    if (state.kind === 'focus') {
+      const focused = Math.round(Math.max(0, state.plannedMs - remainingMs(state, now)) / 60_000);
+      await recordSession(state, 'abandoned', focused);
+      setCompletionNotice(
+        focused > 0
+          ? `Session ended early — ${focused} focused minute(s) recorded.`
+          : 'Session ended before any focus time was recorded.',
+      );
+    }
+    persist(null);
+  };
+
+  const handleSkipBreak = () => {
+    if (!state || state.kind === 'focus') return;
+    setCompletionNotice(null);
+    persist(null);
+  };
+
+  // Audio controls
+  const toggleSound = async () => {
+    if (soundOn) {
+      stopAudio();
+      return;
+    }
+    try {
+      const handle = startAudio(noiseKind, muted ? 0 : volume);
+      audioRef.current = handle;
+      setSoundOn(true);
+    } catch {
+      setError('Audio could not start in this browser.');
+    }
+  };
+
+  useEffect(() => {
+    audioRef.current?.setVolume(muted ? 0 : volume);
+  }, [volume, muted]);
+
+  useEffect(() => {
+    // Switching noise kind while playing: restart with new colour
+    if (!soundOn) return;
+    const old = audioRef.current;
+    audioRef.current = null;
+    if (old) void old.stop();
+    (async () => {
+      try {
+        const handle = startAudio(noiseKind, muted ? 0 : volume);
+        audioRef.current = handle;
+      } catch {
+        setSoundOn(false);
+        setError('Audio could not start in this browser.');
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noiseKind]);
+
+  const remaining = state ? remainingMs(state, Date.now()) : focusMinutes * 60_000;
+  const progress = state ? 1 - remaining / state.plannedMs : 0;
+  const cycles = state?.completedFocusCycles ?? 0;
+
   return (
-    <section className="page">
+    <section className="page focus-page">
       <header className="page-header">
         <h1>Focus Mode</h1>
-        <p>Pomodoro focus sessions linked to your study plan.</p>
+        <p>Timestamp-accurate Pomodoro sessions linked to your courses.</p>
       </header>
-      <EmptyState
-        title="Timer coming soon"
-        message="The timestamp-based focus timer is coming in a later implementation phase."
-      />
+
+      {error && (
+        <div className="state state-notice" role="alert">
+          <p>{error}</p>
+        </div>
+      )}
+      {completionNotice && (
+        <div className="state state-notice" role="status">
+          <p>{completionNotice}</p>
+        </div>
+      )}
+
+      <div className="focus-grid">
+        <div className="card focus-main">
+          <div className="field-grid">
+            <label className="field">
+              Course
+              <select
+                value={selectedCourse}
+                onChange={(e) => { setSelectedCourse(e.target.value); setSelectedTaskId(''); }}
+                disabled={state !== null}
+              >
+                <option value="">— none —</option>
+                {courses.map((c) => (
+                  <option key={c.courseId} value={c.courseId}>{c.title}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Lesson / task
+              <select
+                value={selectedTaskId}
+                onChange={(e) => setSelectedTaskId(e.target.value)}
+                disabled={state !== null || !selectedCourse}
+              >
+                <option value="">— none —</option>
+                {tasks.filter((t) => t.courseId === selectedCourse).map((t) => (
+                  <option key={t.id} value={t.id}>{t.title}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <p className="focus-kind" aria-live="polite">
+            {state ? KIND_LABELS[state.kind] : 'Focus'} {state && isPaused(state) ? '· paused' : ''}
+          </p>
+          <p className="focus-timer" role="timer" aria-label="Remaining time">{fmt(remaining)}</p>
+          <div className="focus-progress" aria-hidden="true">
+            <div className="focus-progress-fill" style={{ width: `${Math.round(progress * 100)}%` }} />
+          </div>
+          <p className="muted">
+            Cycles completed: {cycles} · next long break after {CYCLES_BEFORE_LONG_BREAK} cycles
+          </p>
+
+          <div className="wizard-inline-actions focus-controls">
+            {state === null && (
+              <button type="button" className="btn btn-primary" onClick={startFocus}>
+                Start focus ({focusMinutes} min)
+              </button>
+            )}
+            {state !== null && (
+              <>
+                <button type="button" className="btn btn-primary" onClick={handlePauseResume}>
+                  {isPaused(state) ? 'Resume' : 'Pause'}
+                </button>
+                {state.kind !== 'focus' && (
+                  <button type="button" className="btn btn-secondary" onClick={handleSkipBreak}>
+                    Skip break
+                  </button>
+                )}
+                <button type="button" className="btn btn-ghost" onClick={() => void handleEnd()}>
+                  End session
+                </button>
+              </>
+            )}
+          </div>
+
+          <fieldset className="focus-presets" disabled={state !== null}>
+            <legend>Presets</legend>
+            <label><input type="radio" name="preset" checked={preset === 'classic'} onChange={() => setPreset('classic')} /> Classic Pomodoro (25/5)</label>
+            <label><input type="radio" name="preset" checked={preset === 'extended'} onChange={() => setPreset('extended')} /> Extended Focus (50/10)</label>
+            <label><input type="radio" name="preset" checked={preset === 'custom'} onChange={() => setPreset('custom')} /> Custom</label>
+            {preset === 'custom' && (
+              <span className="wizard-inline-actions">
+                <label>Focus <input type="number" min={5} max={120} value={customFocusMin} onChange={(e) => setCustomFocusMin(Math.max(5, Number(e.target.value) || 25))} /> min</label>
+                <label>Break <input type="number" min={1} max={30} value={customBreakMin} onChange={(e) => setCustomBreakMin(Math.max(1, Number(e.target.value) || 5))} /> min</label>
+              </span>
+            )}
+          </fieldset>
+          <p className="muted">
+            The timer never marks lessons complete by itself — track progress in the planner.
+            Long break default: {longBreakMin} minutes.
+          </p>
+        </div>
+
+        <div className="card focus-secondary">
+          <h2>Background sound</h2>
+          <button type="button" className="link" onClick={() => setSoundOpen((o) => !o)}>
+            {soundOpen ? 'Hide sound controls' : 'Show sound controls'}
+          </button>
+          {soundOpen && (
+            <div className="focus-sound">
+              {NOISES.map((n) => (
+                <label key={n.kind}>
+                  <input
+                    type="radio"
+                    name="noise"
+                    checked={noiseKind === n.kind}
+                    onChange={() => setNoiseKind(n.kind)}
+                  />
+                  {n.label}
+                </label>
+              ))}
+              <div className="wizard-inline-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => void toggleSound()}>
+                  {soundOn ? 'Pause sound' : 'Play sound'}
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setMuted((m) => !m)}>
+                  {muted ? 'Unmute' : 'Mute'}
+                </button>
+              </div>
+              <label className="field">
+                Volume
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(volume * 100)}
+                  onChange={(e) => setVolume(Number(e.target.value) / 100)}
+                />
+              </label>
+              <p className="muted">Generated locally — nothing is streamed or downloaded.</p>
+            </div>
+          )}
+
+          <h2>Session history</h2>
+          {sessions.length === 0 ? (
+            <p className="muted">No focus sessions recorded yet.</p>
+          ) : (
+            <ul className="task-view-list">
+              {sessions.slice(0, 8).map((s) => (
+                <li key={s.id}>
+                  <span>
+                    <strong>{s.taskTitle ?? s.courseTitle ?? 'Focus'}</strong>{' '}
+                    <span className="muted">
+                      · {new Date(s.startedAt).toLocaleString()} · {s.actualMinutes} of {s.plannedMinutes} min · {s.status}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

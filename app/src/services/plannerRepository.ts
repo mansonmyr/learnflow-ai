@@ -22,6 +22,7 @@ import {
   userAvailabilityPath,
   userCoursesPath,
   userPreferencesPath,
+  userFocusSessionsPath,
   userStudyBlocksPath,
   userTasksPath,
 } from '../lib/firestorePaths';
@@ -325,4 +326,40 @@ export async function completeStudyBlock(
   }
 
   await batch.commit();
+}
+
+// ---------------------------------------------------------------- Focus Sessions
+
+export type StoredFocusSession = {
+  id: string;
+  courseId: string | null;
+  courseTitle: string | null;
+  taskTitle: string | null;
+  startedAt: string; // ISO UTC
+  endedAt: string | null; // ISO UTC
+  plannedMinutes: number;
+  actualMinutes: number; // honest: partial sessions record actual focused time
+  status: 'running' | 'completed' | 'abandoned';
+};
+
+/** Persist one focus session document (idempotent by id — dedupe-safe). */
+export async function saveFocusSession(
+  uid: string,
+  session: StoredFocusSession,
+): Promise<void> {
+  const { db } = getFirebaseServices();
+  await setDoc(doc(db, `${userFocusSessionsPath(uid)}/${session.id}`), {
+    ...session,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/** Load the learner's recent focus sessions (newest first). */
+export async function loadFocusSessions(uid: string, limit = 20): Promise<StoredFocusSession[]> {
+  const { db } = getFirebaseServices();
+  const snap = await getDocs(collection(db, userFocusSessionsPath(uid)));
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<StoredFocusSession, 'id'>) }) as StoredFocusSession)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .slice(0, limit);
 }
