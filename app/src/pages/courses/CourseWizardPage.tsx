@@ -28,6 +28,7 @@ import { stepIndexForKey, validateAvailabilityWindow } from '../../domain/wizard
 import type { WeeklyAvailabilityWindow } from '../../domain/studyPlanner';
 import { ScreenshotImportStage } from './ScreenshotImportStage';
 import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
+import { extractPdfWithOcr } from '../../domain/pdfOcr';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
 import { AiError } from '../../services/aiErrors';
 import { saveCourse, loadCourse } from '../../services/courseRepository';
@@ -688,6 +689,7 @@ function SourceStage(props: SourceStageProps) {
     }
   };
 
+  const ocrCancelRef = useRef(false);
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     setPdfResult(null);
@@ -702,6 +704,48 @@ function SourceStage(props: SourceStageProps) {
       );
       if (result.ok) {
         onPdfExtracted(result);
+      } else if (!result.ok && result.reason === 'no_text') {
+        // Scanned PDF: automatic local OCR (§3.4). Cancelable.
+        ocrCancelRef.current = false;
+        setProgress('Scanned PDF detected — recognising pages locally…');
+        const ocr = await extractPdfWithOcr(file, {
+          shouldCancel: () => ocrCancelRef.current,
+          onProgress: (p) =>
+            setProgress(
+              p.stage === 'ocr'
+                ? `${p.message} (${p.ocrPagesDone}/${p.ocrPagesTotal})`
+                : p.message,
+            ),
+        });
+        if (ocr.cancelled) {
+          setProgress('');
+          setPdfResult({
+            ok: false,
+            fileName: file.name,
+            reason: 'no_text',
+            message: 'OCR cancelled. Paste the syllabus text or enter the course manually.',
+          });
+        } else if (ocr.ok && ocr.pageTexts.some((p) => p.text.trim().length > 0)) {
+          const confidenceNote =
+            ocr.averageOcrConfidence !== null
+              ? ` (average OCR confidence ${ocr.averageOcrConfidence}%${ocr.lowConfidenceWords.length > 0 ? `, ${ocr.lowConfidenceWords.length} low-confidence word(s)` : ''})`
+              : '';
+          onPdfExtracted({
+            ok: true,
+            fileName: file.name + confidenceNote,
+            pageTexts: ocr.pageTexts.map((p) => ({ page: p.page, text: p.text })),
+            totalPages: ocr.totalPages,
+          });
+        } else {
+          setPdfResult({
+            ok: false,
+            fileName: file.name,
+            reason: 'no_text',
+            message:
+              ocr.error ??
+              'The scanned pages could not be recognised. Paste the syllabus text or enter the course manually.',
+          });
+        }
       } else {
         setPdfResult(result);
       }
@@ -829,7 +873,18 @@ function SourceStage(props: SourceStageProps) {
             <span>{busy ? progress : 'Choose a PDF file…'}</span>
           </label>
           {busy && (
-            <div className="state" role="status" aria-live="polite">{progress}</div>
+            <div className="state" role="status" aria-live="polite">
+              {progress}
+              {progress.includes('Recognising scanned page') && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => { ocrCancelRef.current = true; }}
+                >
+                  Cancel OCR
+                </button>
+              )}
+            </div>
           )}
           {pdfResult && !pdfResult.ok && (
             <ErrorMessage

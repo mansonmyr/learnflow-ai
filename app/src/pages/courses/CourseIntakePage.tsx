@@ -5,8 +5,9 @@ import { checkUrlPolicy, type UrlPolicyResult } from '../../domain/urlPolicy';
 import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
 import { importGitHubRepository, isGitHubRepoUrl } from '../../domain/githubImporter';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
+import { ScreenshotImportStage, type ScreenshotImportResult } from './ScreenshotImportStage';
 
-type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url' | 'github';
+type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url' | 'github' | 'screenshot';
 
 export default function CourseIntakePage() {
   const navigate = useNavigate();
@@ -128,6 +129,11 @@ export default function CourseIntakePage() {
             <h2>Import from GitHub</h2>
             <p className="muted">Import modules &amp; lessons from a public GitHub learning repository.</p>
           </button>
+          <button type="button" className="intake-option glass-surface" onClick={() => setMethod('screenshot')}>
+            <span className="intake-icon" aria-hidden="true">◱</span>
+            <h2>Upload screenshots</h2>
+            <p className="muted">Extract course text from screenshots with on-device OCR.</p>
+          </button>
         </div>
       )}
 
@@ -202,6 +208,25 @@ export default function CourseIntakePage() {
               Back
             </button>
           </div>
+        </div>
+      )}
+
+      {method === 'screenshot' && (
+        <div className="card solid-surface">
+          <h2>Upload screenshots</h2>
+          <p className="muted">
+            Recognised on your device only — images are never uploaded. After
+            extraction, continue into the course wizard to review and edit the
+            recognised structure.
+          </p>
+          <ScreenshotImportStage
+            onExtracted={(result: ScreenshotImportResult) => {
+              sessionStorage.setItem('learnflow-intake-text', result.combinedText);
+              sessionStorage.setItem('learnflow-intake-doc-name', result.fileNames.join(', ').slice(0, 200));
+              sessionStorage.setItem('learnflow-intake-ocr-confidence', String(result.averageConfidence));
+              startEditor(new URLSearchParams({ source: 'pdf' }));
+            }}
+          />
         </div>
       )}
 
