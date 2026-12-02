@@ -8,6 +8,7 @@
  * invariant processed + omitted = original.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearExtractionCache } from '../src/services/courseExtractionService';
 
 // The service reads the Firebase app + App Check state via getFirebaseServices.
 // Stub the availability path by stubbing firebase/ai AND firebase/app-check.
@@ -124,7 +125,10 @@ function exactLength(target: number): string {
   return base.slice(0, target).padEnd(target, 'y');
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+    clearExtractionCache();
+  });
+  beforeEach(() => {
   capturedRequests.length = 0;
   modelResponseFactory = defaultResponseFactory;
 });

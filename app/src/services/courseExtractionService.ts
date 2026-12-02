@@ -39,6 +39,45 @@ export const AI_MAX_SECTION_REQUESTS = 6;
 /** Maximum source text actually submitted to the model (6 x 12,000). */
 export const AI_MAX_PROCESSED_CHARS = AI_MAX_CHARS_PER_REQUEST * AI_MAX_SECTION_REQUESTS;
 
+// ---------------------------------------------------------------- Stage B cache
+
+/** Successful extraction cache: content hash + schema version. */
+const EXTRACTION_CACHE_TTL_MS = 30 * 60 * 1000;
+interface CacheEntry {
+  draft: unknown; // validated CourseDraft
+  at: number;
+  modelRequests: number;
+}
+const extractionCache = new Map<string, CacheEntry>();
+
+/** Concurrent-submission dedup (keyed by cache key). */
+const dedupMap = new Map<string, Promise<unknown>>();
+
+async function sha256Hex(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function cacheKey(hash: string): string {
+  return `${hash}:v${SCHEMA_VERSION}`;
+}
+
+/** Request-level usage metadata (Stage B reporting). */
+const usageTracker = { modelRequests: 0, inputTokens: null as number | null, outputTokens: null as number | null };
+export function getExtractionUsage() {
+  return { ...usageTracker };
+}
+
+/** Test hook: clear the extraction cache and dedup map. */
+export function clearExtractionCache(): void {
+  extractionCache.clear();
+  dedupMap.clear();
+}
+
+
 // Typed taxonomy and retry live in aiErrors.ts; re-exported for callers.
 export { AiError, CATEGORY_MESSAGES } from './aiErrors';
 import { AiError, CATEGORY_MESSAGES, classifyAiError, withBackoffRetry } from './aiErrors';
@@ -126,7 +165,7 @@ function toAiError(error: unknown): AiError {
 /** One extraction at a time: repeated clicks reuse/wait instead of duplicating. */
 let inFlight: Promise<CourseDraft> | null = null;
 
-export async function extractCourseDraft(
+async function extractCourseDraftUncached(
   input: ExtractionInput,
 ): Promise<CourseDraft> {
   if (inFlight) {
@@ -543,4 +582,45 @@ function normaliseFromAi(parsed: CourseDraft, pageHints?: number[]): CourseDraft
     assumptions: parsed.assumptions,
     importNote: 'Proposed by AI from your source text — review and edit before saving.',
   };
+}
+
+
+// ---------------------------------------------------------------- cached wrapper
+
+/**
+ * Cached, deduplicated extraction entry point (Stage B).
+ * - Identical concurrent submissions share a single in-flight request.
+ * - Successful results are cached by (content hash, schema version) for 30 min.
+ * - Nothing is cached before schema validation.
+ */
+export async function extractCourseDraft(
+  input: ExtractionInput,
+): Promise<CourseDraft> {
+  if (dedupMap.size > 4) dedupMap.clear(); // bound the map defensively
+  const text = input.text.trim();
+  const key = cacheKey(await sha256Hex(text));
+
+  // Cache hit?
+  const hit = extractionCache.get(key);
+  if (hit && Date.now() - hit.at < EXTRACTION_CACHE_TTL_MS) {
+    return Promise.resolve(structuredClone(hit.draft as CourseDraft));
+  }
+
+  // In-flight dedup: share the same request for identical text.
+  const existing = dedupMap.get(key);
+  if (existing) {
+    return Promise.resolve((await existing) as CourseDraft);
+  }
+
+  const promise = extractCourseDraftUncached(input)
+    .then((draft) => {
+      usageTracker.modelRequests += 1;
+      extractionCache.set(key, { draft, at: Date.now(), modelRequests: 1 });
+      return draft;
+    })
+    .finally(() => {
+      dedupMap.delete(key);
+    });
+  dedupMap.set(key, promise as Promise<unknown>);
+  return promise;
 }
