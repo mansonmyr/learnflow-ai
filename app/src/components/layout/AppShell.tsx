@@ -6,6 +6,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: '◧', end: true },
   { to: '/courses', label: 'My Courses', icon: '▤', end: false },
   { to: '/planner', label: 'Study Planner', icon: '▦', end: false },
+  { to: '/research', label: 'Web Research', icon: '⌕', end: false },
   { to: '/focus', label: 'Focus Mode', icon: '◷', end: false },
   { to: '/settings', label: 'Settings', icon: '⚙', end: false },
 ];

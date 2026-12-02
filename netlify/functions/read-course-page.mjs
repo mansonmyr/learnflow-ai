@@ -855,7 +855,13 @@ function safeGet(target, pinnedIp, options) {
           headers: { Host: target.host, "User-Agent": FETCH_USER_AGENT, Accept: "text/html, application/xhtml+xml, text/plain" }
         },
         lookup: (_hostname, _options, callback) => {
-          callback(null, pinnedIp, pinnedIp.includes(":") ? 6 : 4);
+          const family = pinnedIp.includes(":") ? 6 : 4;
+          const allOptions = _options;
+          if (allOptions?.all) {
+            callback(null, [{ address: pinnedIp, family }]);
+          } else {
+            callback(null, pinnedIp, family);
+          }
         }
       },
       (res) => {

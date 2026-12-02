@@ -12,6 +12,7 @@ import CoursesPage from '../pages/courses/CoursesPage';
 import CourseIntakePage from '../pages/courses/CourseIntakePage';
 import CourseWizardPage from '../pages/courses/CourseWizardPage';
 import CourseDetailPage from '../pages/courses/CourseDetailPage';
+import WebResearchPage from '../pages/WebResearchPage';
 
 export function AppRoutes() {
   const { loading } = useAuth();
@@ -43,6 +44,7 @@ export function AppRoutes() {
         <Route path="courses/:courseId" element={<CourseDetailPage />} />
         <Route path="courses/:courseId/edit" element={<CourseWizardPage />} />
         <Route path="planner" element={<PlannerPage />} />
+        <Route path="research" element={<WebResearchPage />} />
         <Route path="focus" element={<FocusPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
