@@ -9,6 +9,7 @@ import {
   type StudyPreferences,
   type WeeklyAvailabilityWindow,
 } from '../domain/studyPlanner';
+import { TIMEZONE_GROUPS } from '../domain/timezones';
 import {
   deleteAvailabilityRecord,
   loadAvailability,
@@ -19,53 +20,6 @@ import {
 } from '../services/plannerRepository';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-const COMMON_TIMEZONES = [
-  'UTC',
-  'Asia/Kuala_Lumpur',
-  'Asia/Singapore',
-  'Asia/Jakarta',
-  'Asia/Manila',
-  'Asia/Bangkok',
-  'Asia/Hong_Kong',
-  'Asia/Taipei',
-  'Asia/Tokyo',
-  'Asia/Seoul',
-  'Asia/Shanghai',
-  'Asia/Kolkata',
-  'Asia/Karachi',
-  'Asia/Dubai',
-  'Asia/Riyadh',
-  'Europe/London',
-  'Europe/Dublin',
-  'Europe/Paris',
-  'Europe/Berlin',
-  'Europe/Madrid',
-  'Europe/Rome',
-  'Europe/Amsterdam',
-  'Europe/Stockholm',
-  'Europe/Warsaw',
-  'Europe/Istanbul',
-  'Europe/Moscow',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-  'America/Anchorage',
-  'America/Sao_Paulo',
-  'America/Argentina/Buenos_Aires',
-  'America/Mexico_City',
-  'America/Toronto',
-  'America/Vancouver',
-  'Australia/Sydney',
-  'Australia/Melbourne',
-  'Australia/Perth',
-  'Pacific/Auckland',
-  'Africa/Cairo',
-  'Africa/Lagos',
-  'Africa/Johannesburg',
-  'Africa/Nairobi',
-];
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -246,17 +200,21 @@ export default function SettingsPage() {
             <div className="dashboard-grid">
               <div className="field">
                 <label htmlFor="pref-tz">IANA Timezone</label>
-                <input
+                <select
                   id="pref-tz"
-                  list="common-tz-list"
                   value={prefs.timezone}
                   onChange={(e) => setPrefs({ ...prefs, timezone: e.target.value })}
-                />
-                <datalist id="common-tz-list">
-                  {COMMON_TIMEZONES.map((tz) => (
-                    <option key={tz} value={tz} />
+                >
+                  {TIMEZONE_GROUPS.map((group) => (
+                    <optgroup key={group.region} label={group.region}>
+                      {group.zones.map((z) => (
+                        <option key={z.value} value={z.value}>
+                          {z.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
-                </datalist>
+                </select>
               </div>
               <div className="field">
                 <label htmlFor="pref-horizon">Planning horizon (days, 7–28)</label>

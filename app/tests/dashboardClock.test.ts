@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { formatClock } from '../src/components/dashboard/DashboardClock';
-import { COMMON_TIMEZONES_SOURCE } from './tzListHelper';
+import { ALL_TIMEZONES } from '../src/domain/timezones';
 
 describe('formatClock (12-hour)', () => {
   it('renders KL noon as 12:00 PM', () => {
@@ -35,7 +35,7 @@ describe('formatClock (12-hour)', () => {
 
 describe('Settings timezone list', () => {
   it('contains UTC, KL and a DST zone with no duplicates', () => {
-    const all = COMMON_TIMEZONES_SOURCE;
+    const all = ALL_TIMEZONES;
     expect(all).toContain('UTC');
     expect(all).toContain('Asia/Kuala_Lumpur');
     expect(all).toContain('America/New_York');
