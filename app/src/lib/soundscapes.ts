@@ -433,11 +433,13 @@ export function startSoundscape(
     }
     case 'babble': {
       // Hertz: steady electrical hum — 50 Hz fundamental with 100/150 Hz
-      // harmonics and a very slow subtle drift. Pure tonal hum.
-      const hum = tone(50, 0.22);
-      tone(100, 0.1);
-      tone(150, 0.05);
-      lfoGain(hum.g, 0.06, 0.03);
+      // harmonics. Louder than typical scenes by default (pure tones need
+      // more gain to be perceived at equal loudness).
+      const hum = tone(50, 0.6);
+      tone(100, 0.32);
+      tone(150, 0.18);
+      tone(200, 0.08);
+      lfoGain(hum.g, 0.06, 0.08);
       break;
     }
     case 'steam': {

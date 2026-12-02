@@ -25,6 +25,7 @@ import {
     loadStudyPreferences,
 } from '../../services/plannerRepository';
 import { stepIndexForKey, validateAvailabilityWindow } from '../../domain/wizardSteps';
+import { parseOutlineText } from '../../domain/courseAutoParser';
 import type { WeeklyAvailabilityWindow } from '../../domain/studyPlanner';
 import { ScreenshotImportStage } from './ScreenshotImportStage';
 import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
@@ -73,6 +74,10 @@ export default function CourseWizardPage() {
   const [aiProgress, setAiProgress] = useState<{ stage: string; done: number; total: number | null } | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiConsent, setAiConsent] = useState(false);
+  // Deterministic auto-fill: prefill the draft from source text the
+  // moment it exists — no AI needed, no learner action required.
+  const [autoStructured, setAutoStructured] = useState(false);
+  const [autoStructureNote, setAutoStructureNote] = useState<string | null>(null);
   const aiAvailable = useMemo(() => checkAiAvailability().available, []);
 
   // URL recognition state (stage 1) — provider-aware, no fetching
@@ -160,6 +165,41 @@ export default function CourseWizardPage() {
       setStep(1);
     }
   }, [mode, sourceParam]);
+
+  // Deterministic auto-fill (Phase 5C Stage E): the moment source text
+  // exists (paste, PDF, OCR, link extraction), parse it WITHOUT AI and
+  // prefill the draft. The learner reviews every field before saving; the
+  // AI offer remains as optional semantic refinement.
+  useEffect(() => {
+    if (autoStructured || !aiText.trim() || mode !== 'create') return;
+    const report = parseOutlineText(aiText, {
+      sourceType: draft.sourceType,
+      sourceUrl: draft.sourceUrl,
+      sourceDocumentName: draft.sourceDocumentName,
+      provider: draft.provider.value,
+    });
+    if (report.draft && (report.draft.modules.length > 0 || report.draft.title.value)) {
+      setAutoStructured(true);
+      // Prefill only empty fields — never overwrite learner-entered data.
+      setDraft((d) =>
+        validateCourseDraft({
+          ...report.draft!,
+          title: d.title.value ? d.title : report.draft!.title,
+          provider: d.provider.value ? d.provider : report.draft!.provider,
+          description: d.description.value ? d.description : report.draft!.description,
+          sourceType: d.sourceType,
+          sourceUrl: d.sourceUrl,
+          sourceDocumentName: d.sourceDocumentName,
+          importNote:
+            'Auto-structured from your source without AI. Review every field — durations are kept only where stated.',
+        }),
+      );
+      setAutoStructureNote(
+        `Auto-structured: ${report.moduleCount} module(s), ${report.lessonCount} lesson(s) extracted from the source. Review and correct before saving.`,
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiText, autoStructured, mode]);
 
   const stepValidation = useMemo(
     () => validateStep(WIZARD_STEPS[step].key, draft, sourceChosen),
@@ -542,6 +582,16 @@ export default function CourseWizardPage() {
       {saveError && <ErrorMessage message={saveError} onRetry={() => setSaveError(null)} />}
 
       {/* AI structuring panel appears on the details stage when source text exists */}
+      {autoStructureNote && (
+        <div className="state state-notice" role="status">
+          <p><strong>{autoStructureNote}</strong></p>
+          <p className="muted">
+            Fields are pre-filled from the source. Semantic refinement with AI
+            is optional below; you can also continue and edit everything yourself.
+          </p>
+        </div>
+      )}
+
       {step === 1 && aiState !== 'hidden' && aiState !== 'done' && (
         <AiPanel
           state={aiState}
@@ -1164,7 +1214,7 @@ function UrlImportStage({
               onPasteContinue();
             }}
           >
-            Structure with AI from my text →
+            Auto-structure course (AI refinement) →
           </button>
         </div>
       </div>
@@ -1454,7 +1504,7 @@ function ReaderResultPanel({
               onPasteContinue(material);
             }}
           >
-            Structure with AI from this content →
+            Auto-structure course (AI refinement) →
           </button>
         ) : (
           <button
@@ -2331,7 +2381,7 @@ function AiPanel({
   return (
     <div className="glass-container ai-panel">
       <div className="glass-inner">
-        <h3>Structure with AI</h3>
+        <h3>Auto-structure course</h3>
         <p className="muted">Optional — you can fill everything in yourself.</p>
         {!available && (
           <p className="form-notice">AI structuring is not available right now. Continue manually.</p>
@@ -2370,7 +2420,7 @@ function AiPanel({
                 disabled={!consent || state === 'running' || text.trim().length === 0}
                 onClick={onRun}
               >
-                {state === 'running' ? 'Structuring…' : 'Structure with AI'}
+                {state === 'running' ? 'Structuring…' : 'Auto-structure course'}
               </button>
             </div>
           </>

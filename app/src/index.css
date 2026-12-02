@@ -1677,3 +1677,37 @@ html[data-theme="light"] .btn-secondary {
 .focus-sound-current .muted { font-weight: 400; }
 
 /* Travel category may be empty; hide nothing else */
+
+.focus-auto-stop { width: 110px; }
+.focus-auto-stop input { width: 100%; }
+
+/* ---------- Dashboard real-time clock (compact, follows Settings timezone) ---------- */
+
+.dashboard-clock-row { margin-bottom: 0.75rem; }
+
+.dashboard-clock {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-clock-time {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.dashboard-clock-meridiem {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.dashboard-clock-zone {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}

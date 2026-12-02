@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useAuth } from '../auth/AuthContext';
+import { DashboardClock } from '../components/dashboard/DashboardClock';
 import { EmptyState } from '../components/ui/EmptyState';
 import { computeInAppReminders, type InAppReminder, type StudyBlock } from '../domain/studyPlanner';
 import { listCourses, type StoredCourse } from '../services/courseRepository';
@@ -20,6 +21,7 @@ export default function DashboardPage() {
   const [courses, setCourses] = useState<StoredCourse[] | null>(null);
   const [nextBlock, setNextBlock] = useState<StudyBlock | null>(null);
   const [reminders, setReminders] = useState<InAppReminder[]>([]);
+  const [timezone, setTimezone] = useState('Asia/Kuala_Lumpur');
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +40,7 @@ export default function DashboardPage() {
           (b) => b.status === 'planned' && Date.parse(b.endAt) >= nowMs,
         );
         setNextBlock(upcoming ?? null);
+        setTimezone(prefs.timezone);
         setReminders(
           computeInAppReminders({
             nowIso: new Date(nowMs).toISOString(),
@@ -61,6 +64,10 @@ export default function DashboardPage() {
         <h1>{greeting}, {firstName}</h1>
         <p>Your study workspace at a glance.</p>
       </header>
+
+      <div className="dashboard-clock-row">
+        <DashboardClock timezone={timezone} />
+      </div>
 
       {reminders.length > 0 && (
         <div className="card" aria-label="Study reminders">

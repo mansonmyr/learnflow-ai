@@ -87,6 +87,8 @@ export default function FocusPage() {
   const [soundscapeId, setSoundscapeId] = useState('rain');
   const [volume, setVolume] = useState(0.35);
   const [muted, setMuted] = useState(false);
+  const [autoStopMinutes, setAutoStopMinutes] = useState('');
+  const autoStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioRef = useRef<SoundscapeHandle | null>(null);
 
   const stateRef = useRef<PomodoroState | null>(null);
@@ -193,6 +195,10 @@ export default function FocusPage() {
     const handle = audioRef.current;
     audioRef.current = null;
     setSoundOn(false);
+    if (autoStopTimerRef.current) {
+      clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
     if (handle) void handle.stop();
   }, []);
 
@@ -201,6 +207,7 @@ export default function FocusPage() {
     return () => {
       const handle = audioRef.current;
       audioRef.current = null;
+      if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
       if (handle) void handle.stop();
       persistState(stateRef.current);
     };
@@ -309,6 +316,14 @@ export default function FocusPage() {
       const handle = startSoundscape(soundscapeId, muted ? 0 : volume);
       audioRef.current = handle;
       setSoundOn(true);
+      const mins = Number(autoStopMinutes);
+      if (Number.isFinite(mins) && mins > 0) {
+        if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
+        autoStopTimerRef.current = setTimeout(() => {
+          stopAudio();
+          setCompletionNotice(`Background sound auto-stopped after ${mins} minute(s).`);
+        }, mins * 60_000);
+      }
     } catch {
       setError('Audio could not start in this browser.');
     }
@@ -478,6 +493,18 @@ export default function FocusPage() {
                   max={100}
                   value={Math.round(volume * 100)}
                   onChange={(e) => setVolume(Number(e.target.value) / 100)}
+                />
+              </label>
+              <label className="field focus-auto-stop">
+                Auto-stop (min)
+                <input
+                  type="number"
+                  min={1}
+                  max={240}
+                  placeholder="off"
+                  value={autoStopMinutes}
+                  onChange={(e) => setAutoStopMinutes(e.target.value === '' ? '' : String(Math.max(1, Number(e.target.value) || 1)))}
+                  aria-label="Auto-stop background sound after minutes"
                 />
               </label>
             </div>
