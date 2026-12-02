@@ -312,15 +312,16 @@ export function mergeStructures(
   const orphans: ExtractedLesson[] = [];
   let totalLessons = 0;
 
+  const pushLesson = (mod: MergedOutline['modules'][number], l: ExtractedLesson) => {
+    const key = l.title.toLowerCase();
+    if (seenLessons.has(key)) return;
+    seenLessons.add(key);
+    mod.lessons.push({ title: l.title, durationMinutes: l.durationMinutes });
+    totalLessons += 1;
+  };
+
   for (const part of parts) {
     if (!sources.includes(part.sourceUrl)) sources.push(part.sourceUrl);
-    const pushLesson = (mod: MergedOutline['modules'][number], l: ExtractedLesson) => {
-      const key = l.title.toLowerCase();
-      if (seenLessons.has(key)) return;
-      seenLessons.add(key);
-      mod.lessons.push({ title: l.title, durationMinutes: l.durationMinutes });
-      totalLessons += 1;
-    };
 
     for (const mod of part.structure.modules) {
       const key = mod.title.toLowerCase();

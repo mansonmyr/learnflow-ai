@@ -946,15 +946,15 @@ function mergeStructures(parts) {
   const sources = [];
   const orphans = [];
   let totalLessons = 0;
+  const pushLesson = (mod, l) => {
+    const key = l.title.toLowerCase();
+    if (seenLessons.has(key)) return;
+    seenLessons.add(key);
+    mod.lessons.push({ title: l.title, durationMinutes: l.durationMinutes });
+    totalLessons += 1;
+  };
   for (const part of parts) {
     if (!sources.includes(part.sourceUrl)) sources.push(part.sourceUrl);
-    const pushLesson2 = (mod, l) => {
-      const key = l.title.toLowerCase();
-      if (seenLessons.has(key)) return;
-      seenLessons.add(key);
-      mod.lessons.push({ title: l.title, durationMinutes: l.durationMinutes });
-      totalLessons += 1;
-    };
     for (const mod of part.structure.modules) {
       const key = mod.title.toLowerCase();
       let target = modules.find((m) => m.title.toLowerCase() === key);
@@ -963,7 +963,7 @@ function mergeStructures(parts) {
         modules.push(target);
         seenModules.add(key);
       }
-      for (const lesson of mod.lessons) pushLesson2(target, lesson);
+      for (const lesson of mod.lessons) pushLesson(target, lesson);
     }
     for (const lesson of part.structure.orphanLessons) {
       orphans.push(lesson);
