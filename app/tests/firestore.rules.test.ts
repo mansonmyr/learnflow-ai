@@ -17,6 +17,10 @@ let testEnv: RulesTestEnvironment;
 
 const PROJECT_ID = 'learnflow-994e7';
 
+// rules-unit-testing auto-discovers the emulator only when this env var is
+// set — required when the suite runs under plain `vitest run` (npm test).
+process.env.FIRESTORE_EMULATOR_HOST = 'localhost:8080';
+
 beforeAll(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,

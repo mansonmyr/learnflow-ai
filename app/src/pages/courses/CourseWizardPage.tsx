@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { useAuth } from '../../auth/AuthContext';
@@ -53,6 +53,9 @@ export default function CourseWizardPage() {
   const [showValidation, setShowValidation] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Guard: the hydrate effect must run once per mount, not on every render
+  // (it has no dependency array and re-running it would reset wizard progress).
+  const didHydrate = useRef(false);
 
   // AI structuring state (offered on stage 1 for pasted/PDF text)
   const [aiText, setAiText] = useState('');
@@ -104,7 +107,8 @@ export default function CourseWizardPage() {
 
   // Hydrate from the intake handoff (sessionStorage) when arriving with ?source=.
   useEffect(() => {
-    if (mode !== 'create' || !sourceParam) return;
+    if (mode !== 'create' || !sourceParam || didHydrate.current) return;
+    didHydrate.current = true;
     const text = sessionStorage.getItem('learnflow-intake-text');
     const url = sessionStorage.getItem('learnflow-intake-url');
     const docName = sessionStorage.getItem('learnflow-intake-doc-name');

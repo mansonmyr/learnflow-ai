@@ -26,6 +26,7 @@ const BOB = 'bob-repo-uid';
 // The repository uses getFirebaseServices(); point it at the emulator
 // before any Firestore call.
 process.env.FIRESTORE_EMULATOR_HOST = 'localhost:8080';
+process.env.FIREBASE_AUTH_EMULATOR_HOST = 'localhost:9099';
 
 beforeAll(async () => {
   testEnv = await initializeTestEnvironment({

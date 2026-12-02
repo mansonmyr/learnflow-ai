@@ -34,6 +34,7 @@ import {
 } from 'firebase-admin/app';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { getAuth } from 'firebase-admin/auth';
+import type { LookupAddress } from 'node:dns';
 import type { Config, Context } from '@netlify/functions';
 import {
   COURSE_SYLLABUS_MARKERS,
@@ -299,10 +300,19 @@ function safeGet(
         lookup: (
           _hostname: string,
           _options: unknown,
-          callback: (err: NodeJS.ErrnoException | null, address?: string, family?: number) => void,
+          callback: (err: NodeJS.ErrnoException | null, address?: string | LookupAddress[], family?: number) => void,
         ) => {
           // Return ONLY the validated address — a rebinding change is ignored.
-          callback(null, pinnedIp, pinnedIp.includes(':') ? 6 : 4);
+          // Node >=20 enables autoSelectFamily by default, which calls lookup
+          // with all:true and requires the array form; the single-address form
+          // leaves address undefined (ERR_INVALID_IP_ADDRESS).
+          const family = pinnedIp.includes(':') ? 6 : 4;
+          const allOptions = _options as { all?: boolean } | undefined;
+          if (allOptions?.all) {
+            callback(null, [{ address: pinnedIp, family }]);
+          } else {
+            callback(null, pinnedIp, family);
+          }
         },
       } as unknown as import('node:https').RequestOptions & { lookup: unknown },
       (res) => {
