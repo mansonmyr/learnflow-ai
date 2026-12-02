@@ -404,3 +404,9 @@ export async function listFocusSessionsForStreaks(uid: string): Promise<Array<{ 
     courseTitle: s.courseTitle,
   }));
 }
+
+/** Delete a single focus-session record. */
+export async function deleteFocusSession(uid: string, id: string): Promise<void> {
+  const { db } = getFirebaseServices();
+  await deleteDoc(doc(db, `${userFocusSessionsPath(uid)}/${id}`));
+}

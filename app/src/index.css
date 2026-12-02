@@ -1628,3 +1628,52 @@ html[data-theme="light"] .btn-secondary {
 }
 
 .focus-volume { flex: 1; min-width: 140px; }
+
+/* ---------- Iconic soundscape buttons (hover tooltip via title attr) ---------- */
+
+.focus-sound-grid {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 0.5rem;
+  padding-bottom: 0.4rem;
+}
+
+.focus-sound-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  font-size: 1.25rem;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.focus-sound-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.85);
+  transform: scale(1.06);
+}
+
+.focus-sound-icon-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.focus-sound-icon-btn.focus-sound-selected {
+  border-color: var(--primary);
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 2px var(--primary) inset;
+}
+
+.focus-sound-current {
+  margin: 0.4rem 0 0;
+  font-weight: 600;
+}
+
+.focus-sound-current .muted { font-weight: 400; }
+
+/* Travel category may be empty; hide nothing else */

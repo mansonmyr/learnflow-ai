@@ -106,11 +106,14 @@ describe('soundscape definitions', () => {
   it('defines exactly the 16 requested soundscapes with requested names', () => {
     const labels = SOUNDSCAPES.map((s) => s.label);
     expect(labels).toEqual([
-      'Balanced Noise', 'Bright Noise', 'Dark Noise', 'Ocean', 'Rain',
-      'Stream', 'Night Forest', 'Fire', 'Babble', 'Steam', 'Aeroplane',
-      'Happy Rain', 'Morning Forest',
+      'Summer', 'Subway', 'Ocean', 'Rain',
+      'Stream', 'Night Forest', 'Upbeat', 'Hertz', 'Steam',
+      'Driving', 'Morning Forest',
     ]);
-    expect(SOUNDSCAPES.length).toBe(13);
+    // Every soundscape carries an icon for the iconic-style picker buttons
+    expect(SOUNDSCAPES.every((s) => s.icon.length > 0)).toBe(true);
+    expect(new Set(SOUNDSCAPES.map((s) => s.id)).size).toBe(SOUNDSCAPES.length);
+    expect(SOUNDSCAPES.length).toBe(11);
     // Boat/Bus/Train removed (user feedback: sounded identical, unlike real transport)
     expect(labels).not.toContain('Boat');
     expect(labels).not.toContain('Bus');
@@ -129,7 +132,7 @@ describe('soundscape definitions', () => {
   });
 
   it('looks up by id', () => {
-    expect(soundscapeById('rain_roof')?.label).toBe('Happy Rain');
+    expect(soundscapeById('rain_roof')?.label).toBe('Driving');
     expect(soundscapeById('missing')).toBeUndefined();
   });
 });
@@ -154,7 +157,7 @@ describe('soundscape lifecycle (stub AudioContext)', () => {
       await handle.stop();
       void handle;
     }
-    expect(SOUNDSCAPES.length).toBe(13);
+    expect(SOUNDSCAPES.length).toBe(11);
   });
 
   it('stop() is idempotent and closes the context once', async () => {

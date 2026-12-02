@@ -29,6 +29,7 @@ import {
   type SessionKind,
 } from '../lib/focusEngine';
 import {
+  deleteFocusSession,
   listAllPlannerTasks,
   loadFocusSessions,
   saveFocusSession,
@@ -51,6 +52,7 @@ function fmt(ms: number): string {
 
 import {
   SOUNDSCAPES,
+  soundscapeById,
   startSoundscape,
   type SoundscapeHandle,
 } from '../lib/soundscapes';
@@ -176,6 +178,16 @@ export default function FocusPage() {
     setState(s);
     persistState(s);
   }, []);
+
+  const handleDeleteSession = useCallback(async (id: string) => {
+    if (!user) return;
+    try {
+      await deleteFocusSession(user.uid, id);
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+    } catch {
+      setError('Could not delete the session record.');
+    }
+  }, [user]);
 
   const stopAudio = useCallback(() => {
     const handle = audioRef.current;
@@ -432,19 +444,25 @@ export default function FocusPage() {
         <div className="card focus-secondary">
           <h2>Background sound</h2>
           <div className="focus-sound">
-            <div className="focus-sound-grid">
+            <div className="focus-sound-grid" role="radiogroup" aria-label="Background soundscape">
               {SOUNDSCAPES.map((sc) => (
-                <label key={sc.id} className={`focus-sound-option${soundscapeId === sc.id ? ' focus-sound-selected' : ''}`}>
-                  <input
-                    type="radio"
-                    name="soundscape"
-                    checked={soundscapeId === sc.id}
-                    onChange={() => setSoundscapeId(sc.id)}
-                  />
-                  <span>{sc.label}</span>
-                </label>
+                <button
+                  key={sc.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={soundscapeId === sc.id}
+                  title={`${sc.label} — ${sc.description}`}
+                  className={`focus-sound-icon-btn${soundscapeId === sc.id ? ' focus-sound-selected' : ''}`}
+                  onClick={() => setSoundscapeId(sc.id)}
+                >
+                  <span className="focus-sound-icon" aria-hidden="true">{sc.icon}</span>
+                </button>
               ))}
             </div>
+            <p className="focus-sound-current">
+              {soundscapeById(soundscapeId)?.label}
+              <span className="muted"> — {soundscapeById(soundscapeId)?.description}</span>
+            </p>
             <div className="wizard-inline-actions focus-sound-controls">
               <button type="button" className="btn btn-secondary" onClick={() => void toggleSound()}>
                 {soundOn ? 'Pause sound' : 'Play sound'}
@@ -464,7 +482,7 @@ export default function FocusPage() {
               </label>
             </div>
             <p className="muted">
-              All 16 soundscapes are generated locally in your browser — nothing is streamed, downloaded or recorded.
+              All soundscapes are generated locally in your browser — nothing is streamed, downloaded or recorded.
             </p>
           </div>
 
@@ -489,6 +507,28 @@ export default function FocusPage() {
                     </span>
                   </li>
                 ))}
+            </ul>
+          )}
+          {sessions.length > 0 && (
+            <ul className="task-view-list">
+              {sessions.map((s) => (
+                <li key={s.id}>
+                  <span>
+                    <strong>{s.taskTitle ?? s.courseTitle ?? 'Focus'}</strong>{' '}
+                    <span className="muted">
+                      · {new Date(s.startedAt).toLocaleString()} · {s.actualMinutes} of {s.plannedMinutes} min · {s.status}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    aria-label={`Delete session from ${new Date(s.startedAt).toLocaleString()}`}
+                    onClick={() => void handleDeleteSession(s.id)}
+                  >
+                    Delete
+                  </button>
+                </li>
+              ))}
             </ul>
           )}
           {sessions.length === 0 && outbox.filter((e) => e.status !== 'synced').length === 0 ? (

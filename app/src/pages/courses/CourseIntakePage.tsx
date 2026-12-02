@@ -1,18 +1,21 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
-import { checkUrlPolicy, type UrlPolicyResult } from '../../domain/urlPolicy';
 import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
-import { importGitHubRepository, isGitHubRepoUrl } from '../../domain/githubImporter';
+import { importGitHubRepository } from '../../domain/githubImporter';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { ScreenshotImportStage, type ScreenshotImportResult } from './ScreenshotImportStage';
 import { ForageSimulationWizard } from './ForageSimulationWizard';
+import { CourseLinkIntake } from './CourseLinkIntake';
 
 type IntakeMethod = 'choose' | 'manual' | 'paste' | 'pdf' | 'url' | 'github' | 'screenshot' | 'forage';
 
 export default function CourseIntakePage() {
   const navigate = useNavigate();
-  const [method, setMethod] = useState<IntakeMethod>('choose');
+  const [searchParams] = useSearchParams();
+  const [method, setMethod] = useState<IntakeMethod>(() =>
+    searchParams.get('method') === 'github' ? 'github' : 'choose',
+  );
   const [otherOpen, setOtherOpen] = useState(false);
 
   // Shared state between intake steps.
@@ -20,8 +23,6 @@ export default function CourseIntakePage() {
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfProgress, setPdfProgress] = useState('');
-  const [urlInput, setUrlInput] = useState('');
-  const [urlPolicy, setUrlPolicy] = useState<UrlPolicyResult | null>(null);
   const [githubUrl, setGithubUrl] = useState('');
   const [githubBranch, setGithubBranch] = useState('');
   const [githubBusy, setGithubBusy] = useState(false);
@@ -61,17 +62,6 @@ export default function CourseIntakePage() {
       );
       startEditor(new URLSearchParams({ source: 'pdf' }));
     }
-  };
-
-  const handleUrlCheck = () => {
-    const trimmed = urlInput.trim();
-    if (trimmed.length === 0) return;
-    if (isGitHubRepoUrl(trimmed)) {
-      setGithubUrl(trimmed);
-      setMethod('github');
-      return;
-    }
-    setUrlPolicy(checkUrlPolicy(trimmed));
   };
 
   const handleGitHubImport = async () => {
@@ -142,8 +132,8 @@ export default function CourseIntakePage() {
           <div className="intake-grid intake-subgroup" role="group" aria-label="Other import methods">
             <button type="button" className="intake-option glass-surface" onClick={() => setMethod('url')}>
               <span className="intake-icon" aria-hidden="true">⇗</span>
-              <h2>Save a course link</h2>
-              <p className="muted">Keep a course URL as a reference. LearnFlow checks it locally first.</p>
+              <h2>Course Link</h2>
+              <p className="muted">Retrieve a course page and extract its details with the authorised reader.</p>
             </button>
             <button type="button" className="intake-option glass-surface" onClick={() => setMethod('github')}>
               <span className="intake-icon" aria-hidden="true">⌥</span>
@@ -255,75 +245,7 @@ export default function CourseIntakePage() {
 
       {method === 'forage' && <ForageSimulationWizard />}
 
-      {method === 'url' && (
-        <div className="card solid-surface">
-          <h2>Save a course link</h2>
-          <p className="muted">
-            LearnFlow checks the address locally before doing anything with it, and does not
-            automatically fetch course pages in this version.
-          </p>
-          <div className="field">
-            <label htmlFor="course-url">Course URL</label>
-            <input
-              id="course-url"
-              type="url"
-              placeholder="https://…"
-              value={urlInput}
-              onChange={(e) => {
-                setUrlInput(e.target.value);
-                setUrlPolicy(null);
-              }}
-            />
-          </div>
-          <div className="intake-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => setMethod('choose')}>
-              Back
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={urlInput.trim().length === 0}
-              onClick={handleUrlCheck}
-            >
-              Check link
-            </button>
-          </div>
-
-          {urlPolicy && (
-            <div className={`state ${urlPolicy.status === 'invalid_url' ? 'state-error' : 'state-notice'}`} role="status">
-              <p>{urlPolicy.message}</p>
-              {urlPolicy.normalizedUrl && (
-                <div className="intake-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => {
-                      sessionStorage.setItem('learnflow-intake-url', urlPolicy.normalizedUrl!);
-                      startEditor(new URLSearchParams({ source: 'url_reference' }));
-                    }}
-                  >
-                    Save as reference & continue
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setMethod('paste')}
-                  >
-                    Paste text instead
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setMethod('manual')}
-                  >
-                    Enter manually
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {method === 'url' && <CourseLinkIntake />}
 
       {method === 'github' && (
         <div className="card solid-surface">

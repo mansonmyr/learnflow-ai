@@ -11,25 +11,24 @@
 
 export interface SoundscapeDef {
   id: string;
+  icon: string;
   label: string;
   category: 'Noise' | 'Nature' | 'Night' | 'Fire & ambience' | 'Travel' | 'Rain & water' | 'Indoor environments';
   description: string;
 }
 
 export const SOUNDSCAPES: SoundscapeDef[] = [
-  { id: 'balanced', label: 'Balanced Noise', category: 'Noise', description: 'Balanced broadband noise profile.' },
-  { id: 'bright', label: 'Bright Noise', category: 'Noise', description: 'Brighter high-frequency noise profile.' },
-  { id: 'dark', label: 'Dark Noise', category: 'Noise', description: 'Low-frequency noise profile.' },
-  { id: 'ocean', label: 'Ocean', category: 'Nature', description: 'Big slow waves swelling and breaking on the shore.' },
-  { id: 'rain', label: 'Rain', category: 'Rain & water', description: 'Steady open-air rainfall with droplets.' },
-  { id: 'stream', label: 'Stream', category: 'Rain & water', description: 'A babbling brook bubbling over rocks.' },
-  { id: 'night', label: 'Night Forest', category: 'Nature', description: 'Crickets and a distant owl under dark trees.' },
-  { id: 'fire', label: 'Fire', category: 'Fire & ambience', description: 'Ember rumble with sharp popping crackles.' },
-  { id: 'babble', label: 'Babble', category: 'Indoor environments', description: 'Band-limited overlapping murmur. No intelligible speech.' },
-  { id: 'steam', label: 'Steam', category: 'Indoor environments', description: 'Broadband hiss with intermittent releases.' },
-  { id: 'aeroplane', label: 'Aeroplane', category: 'Travel', description: 'Jet cabin: airy roar with a high engine whine.' },
-  { id: 'rain_roof', label: 'Happy Rain', category: 'Rain & water', description: 'Playful resonant droplets drumming on a metal roof.' },
-  { id: 'quiet_night', label: 'Morning Forest', category: 'Nature', description: 'Songbirds greeting the dawn over soft air.' },
+  { id: 'bright', icon: '☀️', label: 'Summer', category: 'Noise', description: 'Bright warm high-frequency noise like a summer afternoon.' },
+  { id: 'dark', icon: '🚇', label: 'Subway', category: 'Noise', description: 'Deep rumbling low-frequency noise like an underground platform.' },
+  { id: 'ocean', icon: '🌊', label: 'Ocean', category: 'Nature', description: 'Big slow waves swelling and breaking on the shore.' },
+  { id: 'rain', icon: '🌧️', label: 'Rain', category: 'Rain & water', description: 'Steady open-air rainfall with droplets.' },
+  { id: 'stream', icon: '🏞️', label: 'Stream', category: 'Rain & water', description: 'A babbling brook bubbling over rocks.' },
+  { id: 'night', icon: '🦗', label: 'Night Forest', category: 'Nature', description: 'Crickets and a distant owl under dark trees.' },
+  { id: 'fire', icon: '🔥', label: 'Upbeat', category: 'Fire & ambience', description: 'Energetic lively crackling rhythm.' },
+  { id: 'babble', icon: '⚡', label: 'Hertz', category: 'Indoor environments', description: 'Steady high-frequency tonal hum.' },
+  { id: 'steam', icon: '♨️', label: 'Steam', category: 'Indoor environments', description: 'Broadband hiss with intermittent releases.' },
+  { id: 'rain_roof', icon: '🚗', label: 'Driving', category: 'Travel', description: 'Steady road hum with passing traffic whooshes.' },
+  { id: 'quiet_night', icon: '🌅', label: 'Morning Forest', category: 'Nature', description: 'Songbirds greeting the dawn over soft air.' },
 ];
 
 export function soundscapeById(id: string): SoundscapeDef | undefined {
@@ -202,15 +201,63 @@ export function startSoundscape(
   };
 
   switch (id) {
-    case 'balanced':
-      loopNoise('white', 8000, 'bandpass', 0.55);
+    case 'bright': {
+      // Summer: warm bright noise with a very slow gentle swell — an
+      // afternoon-with-the-window-open feel rather than raw hiss.
+      const summer = loopNoise('white', 9000, 'highpass', 0.35);
+      lfoGain(summer.g, 0.12, 0.12);
+      loopNoise('brown', 900, 'lowpass', 0.3);
       break;
-    case 'bright':
-      loopNoise('white', 12000, 'highpass', 0.4);
+    }
+    case 'dark': {
+      // Subway: deep rumble + occasional brake screech (rising bandpass
+      // sweep) + a passing train whoosh every so often.
+      loopNoise('brown', 200, 'lowpass', 0.95);
+      const screech = () => {
+        const g = ctx.createGain();
+        g.gain.value = rand(0.03, 0.07);
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        const base = rand(900, 1400);
+        osc.frequency.setValueAtTime(base, ctx.currentTime);
+        osc.frequency.linearRampToValueAtTime(base * rand(1.3, 1.8), ctx.currentTime + 0.9);
+        osc.frequency.linearRampToValueAtTime(base * 0.7, ctx.currentTime + 1.6);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 2200;
+        bp.Q.value = 6;
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(master);
+        osc.start();
+        osc.stop(ctx.currentTime + 1.7);
+        sources.push(osc);
+      };
+      const whoosh = () => {
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, ctx.currentTime);
+        g.gain.linearRampToValueAtTime(0.15, ctx.currentTime + 1.2);
+        g.gain.linearRampToValueAtTime(0.001, ctx.currentTime + 2.4);
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer(2.6, 'white');
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(400, ctx.currentTime);
+        bp.frequency.linearRampToValueAtTime(2400, ctx.currentTime + 1.2);
+        bp.frequency.linearRampToValueAtTime(300, ctx.currentTime + 2.4);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(master);
+        src.start();
+        sources.push(src);
+      };
+      const metroTimer = setInterval(() => {
+        if (Math.random() < 0.4) screech();
+        if (Math.random() < 0.5) whoosh();
+      }, 7000);
+      sources.push({ stop: () => clearInterval(metroTimer) });
       break;
-    case 'dark':
-      loopNoise('brown', 500, 'lowpass', 0.9);
-      break;
+    }
     case 'ocean': {
       // Shoreline: dark water bed + periodic WAVE BREAKS — every few seconds
       // a swell builds (filter opens, volume rises) then washes out.
@@ -370,7 +417,8 @@ export function startSoundscape(
         src.start();
         sources.push(src);
       };
-      // Dense micro-crackle + sparser loud pops
+      // Dense micro-crackle + sparser loud pops + light rhythmic pulse
+      // (energetic "upbeat" character)
       const micro = setInterval(() => {
         const n = 1 + Math.floor(Math.random() * 3);
         for (let k = 0; k < n; k++) crackleBurst();
@@ -378,28 +426,18 @@ export function startSoundscape(
       const pop = setInterval(() => {
         if (Math.random() < 0.5) crackleBurst();
       }, 700);
+      const beat = tone(180, 0.02);
+      lfoGain(beat.g, 2.4, 0.018);
       sources.push({ stop: () => { clearInterval(micro); clearInterval(pop); } });
       break;
     }
     case 'babble': {
-      // Non-verbal murmur: several band-limited voices with wandering pitch
-      for (let i = 0; i < 4; i++) {
-        const osc = ctx.createOscillator();
-        osc.type = 'sawtooth';
-        osc.frequency.value = rand(110, 180);
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'bandpass';
-        filter.frequency.value = rand(400, 900);
-        filter.Q.value = 4;
-        const g = ctx.createGain();
-        g.gain.value = 0.05;
-        lfoGain(g, rand(0.6, 1.4), 0.03);
-        osc.connect(filter);
-        filter.connect(g);
-        g.connect(master);
-        osc.start();
-        sources.push(osc);
-      }
+      // Hertz: steady electrical hum — 50 Hz fundamental with 100/150 Hz
+      // harmonics and a very slow subtle drift. Pure tonal hum.
+      const hum = tone(50, 0.22);
+      tone(100, 0.1);
+      tone(150, 0.05);
+      lfoGain(hum.g, 0.06, 0.03);
       break;
     }
     case 'steam': {
@@ -407,42 +445,32 @@ export function startSoundscape(
       lfoGain(hiss.g, 0.5, 0.15);
       break;
     }
-    case 'aeroplane': {
-      // Jet cabin at cruise: HIGH airy hiss (broadband, top-heavy) + a thin
-      // 3 kHz turbine whine with slow drift. High and thin — nothing like
-      // low road/car rumble.
-      loopNoise('white', 6000, 'highpass', 0.35);
-      loopNoise('white', 1200, 'bandpass', 0.3);
-      const whine = tone(rand(2900, 3300), 0.014);
-      lfoGain(whine.g, 0.1, 0.006);
-      const drone = tone(rand(2100, 2300), 0.01);
-      lfoGain(drone.g, 0.07, 0.005);
-      break;
-    }
     case 'rain_roof': {
-      // Rain on a hollow/metal ROOF: resonant low drumming (each drop pings
-      // the surface) + muted patter — distinctly heavier and tonal vs open-air Rain.
-      loopNoise('white', 1200, 'lowpass', 0.25); // muffled patter, no open-air hiss
-      const ping = () => {
+      // Driving: steady low road rumble (engine + tyres on asphalt) +
+      // periodic passing-vehicle whooshes that swell and fade.
+      loopNoise('brown', 180, 'lowpass', 0.95);
+      const road = loopNoise('white', 900, 'bandpass', 0.25); // tyre hiss
+      lfoGain(road.g, 0.3, 0.08);
+      const whoosh = () => {
         const g = ctx.createGain();
-        g.gain.setValueAtTime(rand(0.05, 0.14), ctx.currentTime);
-        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + rand(0.08, 0.2)); // ringing decay
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        // resonant roof frequencies — LOWER and more tonal than Rain's droplets
-        osc.frequency.value = rand(120, 380);
-        osc.connect(g);
+        g.gain.setValueAtTime(0.001, ctx.currentTime);
+        g.gain.linearRampToValueAtTime(rand(0.1, 0.2), ctx.currentTime + 1.0);
+        g.gain.linearRampToValueAtTime(0.001, ctx.currentTime + 2.2);
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer(2.4, 'white');
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(500, ctx.currentTime);
+        bp.frequency.linearRampToValueAtTime(1800, ctx.currentTime + 1.1);
+        bp.frequency.linearRampToValueAtTime(400, ctx.currentTime + 2.2);
+        src.connect(bp);
+        bp.connect(g);
         g.connect(master);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.22);
-        sources.push(osc);
+        src.start();
+        sources.push(src);
       };
-      const pingTimer = setInterval(() => {
-        const n = 1 + Math.floor(Math.random() * 2);
-        for (let k = 0; k < n; k++) ping();
-      }, 180);
-      ping();
-      sources.push({ stop: () => clearInterval(pingTimer) });
+      const trafficTimer = setInterval(whoosh, 5200);
+      sources.push({ stop: () => clearInterval(trafficTimer) });
       break;
     }
     case 'quiet_night': {
