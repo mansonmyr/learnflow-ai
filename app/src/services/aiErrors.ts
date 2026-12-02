@@ -10,7 +10,12 @@
 
 export type AiErrorCategory =
   | 'AI_BUSY'
-  | 'AI_QUOTA_EXCEEDED'
+  | 'AI_QUOTA_EXCEEDED' // legacy alias kept for existing consumers
+  | 'AI_RATE_LIMITED' // requests-per-minute exhaustion (Retry-After honored)
+  | 'AI_DAILY_QUOTA_EXCEEDED' // confirmed requests-per-day exhaustion
+  | 'AI_TOKEN_LIMIT_EXCEEDED' // input/output token rate limits
+  | 'AI_PROVIDER_BUSY' // temporary capacity exhaustion (retriable)
+  | 'AI_BILLING_REQUIRED' // billing/model-access restriction
   | 'APPCHECK_FAILED'
   | 'NETWORK_ERROR'
   | 'INPUT_TOO_LARGE'
@@ -39,6 +44,16 @@ export class AiError extends Error {
 }
 
 export const CATEGORY_MESSAGES: Record<AiErrorCategory, string> = {
+  AI_RATE_LIMITED:
+    'The AI service is briefly rate-limited. Retrying shortly — your text has not been lost.',
+  AI_DAILY_QUOTA_EXCEEDED:
+    'The AI free-tier quota for today has been used up. You can continue entering the course manually — nothing was sent further.',
+  AI_TOKEN_LIMIT_EXCEEDED:
+    'The AI service limit for tokens was hit. Try a shorter source or retry shortly.',
+  AI_PROVIDER_BUSY:
+    'The AI service is busy right now. Retrying automatically — your text has not been lost.',
+  AI_BILLING_REQUIRED:
+    'The AI provider requires billing for this model. Manual entry still works.',
   AI_BUSY:
     'The AI service is busy right now. Retrying automatically — your text has not been lost, and you can continue manually at any time.',
   AI_QUOTA_EXCEEDED:
@@ -59,7 +74,14 @@ export const CATEGORY_MESSAGES: Record<AiErrorCategory, string> = {
 
 /** Which categories are eligible for automatic retry. */
 export function isRetriable(category: AiErrorCategory): boolean {
-  return category === 'AI_BUSY' || category === 'AI_SERVER_ERROR' || category === 'NETWORK_ERROR';
+  return (
+    category === 'AI_BUSY' ||
+    category === 'AI_PROVIDER_BUSY' ||
+    category === 'AI_SERVER_ERROR' ||
+    category === 'NETWORK_ERROR' ||
+    category === 'AI_RATE_LIMITED' ||
+    category === 'AI_TOKEN_LIMIT_EXCEEDED'
+  );
 }
 
 /**
@@ -82,11 +104,47 @@ export function classifyAiError(
     detail?.retryAfterSeconds ?? (retryMatch ? Number(retryMatch[1]) : undefined);
 
   // Provider body messages are the most authoritative signal.
-  if (/quota exceeded|RESOURCE_EXHAUSTED|free_tier|billing details/i.test(combined) || httpStatus === 429) {
-    return new AiError('AI_QUOTA_EXCEEDED', CATEGORY_MESSAGES.AI_QUOTA_EXCEEDED, {
+  // 429 alone is NOT daily-quota exhaustion — inspect the reason first.
+  if (
+    /generative.?language.*api.*(per.?day|daily).*(quota|limit)|exceeded.*daily|daily.*quota.*(exceed|exhaust)|free.?tier.*(daily|per.?day).*(exceed|exhaust|quota)/i.test(combined) ||
+    // The traced live failure: free-tier REQUESTS-metric quota (per-day by
+    // definition in the Firebase AI Logic free tier).
+    /free.?tier.?(requests|quota|_requests)/i.test(combined) ||
+    (httpStatus === 429 && /quota.*(exceed|exhaust)/i.test(combined) && /daily|per.?day|DAILY/i.test(combined))
+  ) {
+    return new AiError('AI_DAILY_QUOTA_EXCEEDED', CATEGORY_MESSAGES.AI_QUOTA_EXCEEDED, {
       httpStatus,
-      retryAfterMs: retryAfterSeconds ? retryAfterSeconds * 1000 : undefined,
+      // A confirmed daily quota is NOT retried automatically.
     });
+  }
+
+  if (httpStatus === 429 || /RESOURCE_EXHAUSTED|rate.?limit.*(exceed|hit)|too many requests/i.test(combined)) {
+    // Token-limits carry distinct provider phrases (input/output tokens).
+    if (/input.?token|output.?token|token.*per.?minute|TPM/i.test(combined)) {
+      return new AiError('AI_TOKEN_LIMIT_EXCEEDED', 'The AI service limit for tokens was hit. Try a shorter source or retry shortly.', {
+        httpStatus,
+        retriable: true,
+        retryAfterMs: retryAfterSeconds ? retryAfterSeconds * 1000 : undefined,
+      });
+    }
+    if (/billing|payment|required/i.test(combined)) {
+      return new AiError('AI_BILLING_REQUIRED', 'The AI provider requires billing for this model. Manual entry still works.', { httpStatus });
+    }
+    // Otherwise: per-minute request rate limit — retriable, honours Retry-After.
+    return new AiError('AI_RATE_LIMITED', 'The AI service is briefly rate-limited. Retrying shortly — your text has not been lost.', {
+      httpStatus,
+      retriable: true,
+      retryAfterMs: retryAfterSeconds ? retryAfterSeconds * 1000 : 60_000,
+    });
+  }
+
+  // Explicit daily/free-tier exhaustion phrasing without HTTP 429.
+  if (/quota exceeded|free_tier.*exhaust|daily.*limit.*(exceed|reach)/i.test(combined)) {
+    return new AiError('AI_DAILY_QUOTA_EXCEEDED', CATEGORY_MESSAGES.AI_QUOTA_EXCEEDED, { httpStatus });
+  }
+
+  if (/billing details|billing.?required|please.?upgrade|payment.?required/i.test(combined)) {
+    return new AiError('AI_BILLING_REQUIRED', 'The AI provider requires billing for this model. Manual entry still works.', { httpStatus });
   }
 
   if (/app.?check|attestation|unauthorized|401|403/i.test(combined)) {

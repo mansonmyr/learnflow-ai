@@ -53,9 +53,9 @@ describe('error-handling regression — HTTP scenarios', () => {
       ),
       { retryAfterSeconds: 20 },
     );
-    expect(err.category).toBe('AI_QUOTA_EXCEEDED');
+    expect(err.category).toBe('AI_DAILY_QUOTA_EXCEEDED'); // corrected: free_tier_requests = daily quota
     expect(err.retriable).toBe(false);
-    expect(err.retryAfterMs).toBe(20_000);
+    expect(err.retryAfterMs).toBeUndefined(); // confirmed daily quota is never auto-retried
   });
 
   it('HTTP 500 internal → AI_SERVER_ERROR (retriable)', () => {

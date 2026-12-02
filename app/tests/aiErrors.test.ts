@@ -59,7 +59,7 @@ describe('classifyAiError — provider-reason accuracy', () => {
     const sdkMessage =
       'AI: Error fetching from https://firebasevertexai.googleapis.com/...: [429 Too Many Requests] You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: generate_content_free_tier_requests';
     const err = classifyAiError(new Error(sdkMessage));
-    expect(err.category).toBe('AI_QUOTA_EXCEEDED');
+    expect(err.category).toBe('AI_DAILY_QUOTA_EXCEEDED'); // corrected: free_tier_requests = daily quota
     expect(err.httpStatus).toBe(429);
     expect(err.retriable).toBe(false);
     expect(err.message).toContain('quota');
