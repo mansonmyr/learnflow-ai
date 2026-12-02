@@ -1307,3 +1307,121 @@ html[data-theme="light"] .btn-secondary {
     border-radius: 0;
   }
 }
+
+/* ---------- Day timeline calendar (Stage B) ---------- */
+
+.day-timeline { display: flex; flex-direction: column; }
+
+.day-timeline-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.25rem;
+  flex-wrap: wrap;
+}
+
+.day-timeline-date { font-size: 1rem; }
+
+.day-timeline-scroll {
+  max-height: 560px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.day-timeline-grid { position: relative; display: flex; }
+
+.day-timeline-hours {
+  position: relative;
+  width: 56px;
+  flex-shrink: 0;
+}
+
+.day-timeline-hour {
+  position: absolute;
+  right: 8px;
+  transform: translateY(-50%);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.day-timeline-canvas {
+  position: relative;
+  flex: 1;
+  border-left: 1px solid var(--border);
+  min-width: 0;
+}
+
+.day-timeline-line {
+  position: absolute;
+  left: 0; right: 0;
+  border-top: 1px solid rgba(120, 130, 155, 0.18);
+}
+
+.day-timeline-now {
+  position: absolute;
+  left: 0; right: 0;
+  height: 2px;
+  background: #e5484d;
+  z-index: 3;
+}
+
+.day-timeline-now-dot {
+  position: absolute;
+  left: -4px; top: -3px;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #e5484d;
+}
+
+.day-block {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: hsla(var(--course-hue, 210), 65%, 92%, 0.85);
+  text-align: left;
+  font: inherit;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  cursor: pointer;
+  overflow: hidden;
+  min-height: 22px;
+}
+
+.day-block:hover { filter: brightness(0.97); }
+
+.day-block-course { font-weight: 700; }
+.day-block-title {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.day-block-time { color: var(--text-muted); }
+.day-block-status {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.8;
+}
+
+.day-block-completed {
+  background: rgba(121, 196, 136, 0.35);
+  text-decoration: line-through;
+}
+.day-block-completed .day-block-title { text-decoration: line-through; }
+.day-block-missed {
+  background: rgba(229, 72, 77, 0.22);
+  border-style: dashed;
+}
+.day-block-planned { }
+.day-block-locked { border-width: 2px; border-color: var(--primary); }
+
+@media (max-width: 640px) {
+  .day-timeline-hours { width: 44px; }
+  .day-block { font-size: 0.68rem; padding: 3px 6px; }
+}

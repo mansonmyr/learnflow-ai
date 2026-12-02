@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PlannerWizard, type WizardResult } from '../components/planner/PlannerWizard';
+import { DayTimeline } from '../components/planner/DayTimeline';
 import { ErrorMessage } from '../components/ui/ErrorMessage';
 import {
   computeInAppReminders,
@@ -49,6 +50,13 @@ export default function PlannerPage() {
   const [blocks, setBlocks] = useState<StudyBlock[]>([]);
 
   const [viewMode, setViewMode] = useState<ViewMode>('weekly');
+  const shiftSelectedDate = (delta: number) => {
+    setSelectedDate((prev) => {
+      const d = new Date(`${prev}T12:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + delta);
+      return d.toISOString().slice(0, 10);
+    });
+  };
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     getLocalDateInfo(Date.now(), defaultStudyPreferences().timezone).date,
   );
@@ -608,39 +616,52 @@ export default function PlannerPage() {
                   </ul>
                 </div>
               ))
-            ) : dailyBlocks.length === 0 ? (
-              <p className="muted" style={{ marginTop: '0.75rem' }}>
-                No study blocks scheduled for {selectedDate}.
-              </p>
             ) : (
-              <ul className="task-view-list" style={{ marginTop: '0.75rem' }}>
-                {dailyBlocks.map((blk) => (
-                  <StudyBlockRow
-                    key={blk.id}
-                    blk={blk}
-                    formatLocalTime={formatLocalTime}
-                    isEditing={editingBlockId === blk.id}
-                    isCompleting={completingBlockId === blk.id}
-                    moveDate={moveDate}
-                    moveTime={moveTime}
-                    resizeMins={resizeMins}
-                    actualInput={actualMinutesInput[blk.id] ?? String(blk.plannedMinutes)}
-                    onMoveDate={setMoveDate}
-                    onMoveTime={setMoveTime}
-                    onResizeMins={setResizeMins}
-                    onActualInput={(v) => setActualMinutesInput((p) => ({ ...p, [blk.id]: v }))}
-                    onStartMove={() => openMoveResize(blk)}
-                    onSaveMove={() => handleSaveMoveResize(blk)}
-                    onCancelMove={() => setEditingBlockId(null)}
-                    onStartComplete={() => setCompletingBlockId(blk.id)}
-                    onConfirmComplete={() => handleCompleteBlock(blk)}
-                    onCancelComplete={() => setCompletingBlockId(null)}
-                    onToggleLock={() => handleToggleLock(blk)}
-                    onMarkMissed={() => handleMarkMissed(blk)}
-                    onCancel={() => handleCancelBlock(blk)}
-                  />
-                ))}
-              </ul>
+              <>
+                <DayTimeline
+                  selectedDate={selectedDate}
+                  onDateChange={setSelectedDate}
+                  blocks={blocks}
+                  timezone={prefs.timezone}
+                  formatLocalTime={formatLocalTime}
+                  onPrevDay={() => shiftSelectedDate(-1)}
+                  onNextDay={() => shiftSelectedDate(1)}
+                  onToday={() => setSelectedDate(todayLocal)}
+                  onOpenBlock={(blk) => openMoveResize(blk)}
+                />
+                {editingBlockId && (() => {
+                  const blk = dailyBlocks.find((b) => b.id === editingBlockId) ?? blocks.find((b) => b.id === editingBlockId);
+                  if (!blk) return null;
+                  return (
+                    <div className="card" style={{ marginTop: '0.75rem' }} role="region" aria-label="Edit study block">
+                      <h3>Edit block — {blk.title}</h3>
+                      <StudyBlockRow
+                        blk={blk}
+                        formatLocalTime={formatLocalTime}
+                        isEditing
+                        isCompleting={completingBlockId === blk.id}
+                        moveDate={moveDate}
+                        moveTime={moveTime}
+                        resizeMins={resizeMins}
+                        actualInput={actualMinutesInput[blk.id] ?? String(blk.plannedMinutes)}
+                        onMoveDate={setMoveDate}
+                        onMoveTime={setMoveTime}
+                        onResizeMins={setResizeMins}
+                        onActualInput={(v) => setActualMinutesInput((p) => ({ ...p, [blk.id]: v }))}
+                        onStartMove={() => openMoveResize(blk)}
+                        onSaveMove={() => handleSaveMoveResize(blk)}
+                        onCancelMove={() => setEditingBlockId(null)}
+                        onStartComplete={() => setCompletingBlockId(blk.id)}
+                        onConfirmComplete={() => handleCompleteBlock(blk)}
+                        onCancelComplete={() => setCompletingBlockId(null)}
+                        onToggleLock={() => handleToggleLock(blk)}
+                        onMarkMissed={() => handleMarkMissed(blk)}
+                        onCancel={() => handleCancelBlock(blk)}
+                      />
+                    </div>
+                  );
+                })()}
+              </>
             )}
           </div>
 
