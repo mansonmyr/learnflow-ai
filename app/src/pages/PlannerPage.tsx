@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PlannerWizard, type WizardResult } from '../components/planner/PlannerWizard';
 import { DayTimeline } from '../components/planner/DayTimeline';
+import { DraftPlanReview } from '../components/planner/DraftPlanReview';
 import { ExportDialog } from '../components/planner/ExportDialog';
 import { ErrorMessage } from '../components/ui/ErrorMessage';
 import {
@@ -231,14 +232,21 @@ export default function PlannerPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleApproveDraft = async () => {
+  const handleApproveDraft = async (editedBlocks?: StudyBlock[]) => {
     if (!user || !draftPlan || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await applyApprovedPlan(user.uid, blocks, draftPlan.proposedBlocks);
+      // Learner-edited blocks (from the DraftPlanReview calendar editor)
+      // replace the engine's proposed list; protected blocks remain
+      // preserved by applyApprovedPlan itself.
+      const blocksToSave =
+        editedBlocks && editedBlocks.length > 0
+          ? editedBlocks.filter((b) => b.status === 'planned' && !b.isLocked)
+          : draftPlan.proposedBlocks;
+      await applyApprovedPlan(user.uid, blocks, blocksToSave);
       setDraftPlan(null);
-      setNotice(`Schedule approved: ${draftPlan.proposedBlocks.length} study blocks saved.`);
+      setNotice(`Schedule approved: ${blocksToSave.length} study blocks saved.`);
       await refreshAll();
     } catch {
       setError('Could not save the approved schedule.');
@@ -490,48 +498,19 @@ export default function PlannerPage() {
         </div>
       )}
 
-      {/* Draft Plan Preview */}
+      {/* Draft Plan Review — interactive 4-panel editor */}
       {draftPlan && (
-        <div className="card" role="region" aria-label="Draft schedule preview">
-          <h2>Proposed Schedule Preview</h2>
-          <p className="muted">
-            {draftPlan.proposedBlocks.length} study blocks ({draftPlan.summary.totalPlannedMinutes} min) ·{' '}
-            {draftPlan.unscheduled.length} unscheduled item(s). Review before applying.
-          </p>
-          {draftPlan.proposedBlocks.length > 0 && (
-            <ul className="task-view-list">
-              {draftPlan.proposedBlocks.map((b) => (
-                <li key={b.id}>
-                  <span>
-                    <strong>{b.localDate}</strong> {formatLocalTime(b.startAt, b.timezone)}–{formatLocalTime(b.endAt, b.timezone)} · {b.title}
-                  </span>
-                  <span className="muted">{b.plannedMinutes} min</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {draftPlan.unscheduled.length > 0 && (
-            <div className="state state-notice" style={{ marginTop: '0.75rem' }}>
-              <p><strong>Unscheduled tasks:</strong></p>
-              {draftPlan.unscheduled.map((u) => (
-                <p key={u.taskId}>
-                  {u.title}: {u.explanation}
-                </p>
-              ))}
-            </div>
-          )}
-          <div className="intake-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => setDraftPlan(null)} disabled={busy}>
-              Reject draft
-            </button>
-            <button type="button" className="btn btn-primary" onClick={handleApproveDraft} disabled={busy}>
-              {busy ? 'Applying…' : 'Approve & Apply Plan'}
-            </button>
-          </div>
-        </div>
+        <DraftPlanReview
+          output={draftPlan}
+          preferences={prefs}
+          weeklyWindows={weeklyWindows}
+          exceptions={exceptions}
+          busy={busy}
+          onReject={() => setDraftPlan(null)}
+          onApprove={(editedBlocks) => { void handleApproveDraft(editedBlocks); }}
+        />
       )}
 
-      {/* Missed-Session Recovery Preview */}
       {recoveryPreview && (
         <div className="card" role="region" aria-label="Recovery plan preview">
           <h2>Proposed Recovery Plan</h2>
