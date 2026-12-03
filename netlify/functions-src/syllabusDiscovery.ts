@@ -15,7 +15,7 @@ import { COURSE_SYLLABUS_MARKERS } from './coursePageExtraction';
 // ------------------------------------------------------------- link scoring
 
 const SYLLABUS_TEXT_PATTERN =
-  /\b(syllabus|curriculum|course content|course outline|modules?|lessons?|learning units?|course structure|what you.?ll (learn|study)|programme|study plan|weekly schedule|table of contents)\b/i;
+  /\b(syllabus|curriculum|calendar|course schedule|weekly schedule|schedule|course content|course outline|course structure|modules?|lessons?|lectures?|learning units?|learning plan|study plan|programme structure|materials? by lecture|materials|readings|assignments|assessments|units|topics|weekly content|what you.?ll (learn|study)|table of contents)\b/i;
 
 const EXCLUDED_TEXT_PATTERN =
   /\b(instructor|teacher|lecturer|about (us|the)|biography|bio\b|pricing|price|fees|enrol|enroll|sign ?up|sign ?in|register|account|reviews?|testimonials?|faq|blog|podcast|careers|contact|privacy|terms|refund|certificate cost|related courses|recommended|similar courses|other courses|more courses|newsletter|scholarship|for business|gift)\b/i;
@@ -94,6 +94,275 @@ export function scoreSyllabusLinks(
   return scored.slice(0, cap);
 }
 
+// ------------------------------------------------------------- table parsing
+// Phase 5E §6: Firecrawl renders web tables as GFM Markdown tables. The
+// heading/list parser above never sees their content. This layer converts
+// Markdown tables AND HTML tables into a shared row model, classifies
+// column roles, and converts schedule-like tables into the same
+// ExtractedStructure the heading parser produces.
+
+export type ColumnRole =
+  | 'group' // week / module / unit / chapter / section
+  | 'date'
+  | 'day'
+  | 'time'
+  | 'duration'
+  | 'lesson'
+  | 'topic'
+  | 'activity'
+  | 'reading'
+  | 'resource'
+  | 'assignment'
+  | 'assessment'
+  | 'quiz'
+  | 'exam'
+  | 'instructor'
+  | 'description'
+  | 'notes'
+  | 'unknown';
+
+const COLUMN_ROLE_PATTERNS: { role: ColumnRole; re: RegExp }[] = [
+  { role: 'group', re: /^(week|module|unit|chapter|section|part|module\s*#|wk)\b/i },
+  { role: 'date', re: /^(date|due\s*date|deadline|due|dates)\b/i },
+  { role: 'day', re: /^(day|mon|tue|wed|thu|fri|sat|sun)\b/i },
+  { role: 'time', re: /^(time|start|end|hours?\s*(of|per)|slot)\b/i },
+  { role: 'duration', re: /^(duration|length|min(?:ute)?s?|hrs?|hours?)\b/i },
+  { role: 'lesson', re: /^(lecture|lesson|session|class|video|tutorial|lab)\b/i },
+  { role: 'topic', re: /^(topic|subject|title|content|theme|name)\b/i },
+  { role: 'activity', re: /^(activity|task|work|exercise)\b/i },
+  { role: 'reading', re: /^(reading|readings|textbook|book)\b/i },
+  { role: 'resource', re: /^(resource|materials?|slides|handout|download|files?)\b/i },
+  { role: 'assignment', re: /^(assignment|homework|problem\s*set|ps\d*|project)\b/i },
+  { role: 'assessment', re: /^(assessment|weight|grading|grade|marks?)\b/i },
+  { role: 'quiz', re: /^(quiz|test)\b/i },
+  { role: 'exam', re: /^(exam|midterm|final)\b/i },
+  { role: 'instructor', re: /^(instructor|teacher|lecturer|speaker|presenter)\b/i },
+  { role: 'description', re: /^(description|summary|details?|overview|notes\b)/i },
+  { role: 'notes', re: /^(notes?|comments?|remarks?)\b/i },
+];
+
+/** Classify one header cell text into a column role. */
+export function classifyColumnRole(headerText: string): ColumnRole {
+  const text = headerText.replace(/[*_`]/g, '').trim();
+  if (!text) return 'unknown';
+  for (const { role, re } of COLUMN_ROLE_PATTERNS) {
+    if (re.test(text)) return role;
+  }
+  return 'unknown';
+}
+
+export interface NormalisedTable {
+  headers: string[];
+  /** Role per column, classified from the full header row. */
+  roles: ColumnRole[];
+  rows: string[][];
+}
+
+/** Parse one GFM markdown table block (pipe rows) into a NormalisedTable. */
+export function parseMarkdownTable(block: string): NormalisedTable | null {
+  const lines = block.split(/\r?\n/).filter((l) => /^\s*\|/.test(l));
+  if (lines.length < 2) return null;
+
+  const splitRow = (line: string): string[] =>
+    line.trim().replace(/^\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
+
+  const headerCells = splitRow(lines[0]);
+  // The separator row (---|:--:|---) is not data.
+  const dataLines = lines.slice(1).filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l));
+  if (dataLines.length === 0) return null;
+  // A separator-only table (header + dashes, no data rows) is not content.
+  if (lines.length < 3 && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[1])) return null;
+
+  const rows = dataLines.map((l) => splitRow(l));
+  return finaliseTable(headerCells, rows);
+}
+
+function finaliseTable(headerCells: string[], rows: string[][]): NormalisedTable {
+  const width = Math.max(headerCells.length, ...rows.map((r) => r.length), 1);
+  const headers = Array.from({ length: width }, (_, i) => headerCells[i] ?? '');
+  const normalRows = rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ''));
+  // Column-role recognition considers the ENTIRE header row: when several
+  // headers are unrecognised, look for compound headers ("Week 1 — Topic").
+  const roles = headers.map((h, i) => {
+    const direct = classifyColumnRole(h);
+    if (direct !== 'unknown') return direct;
+    // Multi-row / compound headers: try the neighbouring header for context.
+    const neighbour = headers.find((x, j) => j !== i && x.trim());
+    if (neighbour && classifyColumnRole(neighbour) !== 'unknown') {
+      // Column 0 of a table whose other headers are roles is a group column.
+      return i === 0 ? 'group' : 'unknown';
+    }
+    // Single-column or fully-unrecognised headers: heuristic by content.
+    return 'unknown';
+  });
+  return { headers, roles, rows: normalRows };
+}
+
+/** Strip inline markdown from a table cell for clean lesson/module titles. */
+function cleanCell(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/[*_`]/g, '')
+    .replace(/<[^>]+>/g, '')
+    .trim();
+}
+
+/** Decide whether a normalised table is a course schedule vs. noise. */
+function isScheduleTable(table: NormalisedTable): boolean {
+  const meaningful = table.roles.filter((r) => r !== 'unknown');
+  if (meaningful.length === 0) return false;
+  // A schedule-like table has a group or lesson/topic column, and at least
+  // two data rows that carry text.
+  const hasGroup = table.roles.includes('group');
+  const hasLessonish = table.roles.some((r) =>
+    ['lesson', 'topic', 'activity', 'assignment', 'reading', 'resource', 'assessment', 'quiz', 'exam'].includes(r),
+  );
+  const populated = table.rows.filter((r) => r.some((c) => cleanCell(c).length >= 3)).length;
+  return (hasGroup || hasLessonish) && populated >= 2;
+}
+
+/** Convert a schedule table into modules/lessons on the canonical structure. */
+function tableToStructure(
+  table: NormalisedTable,
+  sink: { modules: ExtractedModule[]; orphanLessons: ExtractedLesson[]; acceptedLines: string[] },
+  seen: Set<string>,
+): void {
+  const groupIdx = table.roles.findIndex((r) => r === 'group');
+  const lessonIdxs: number[] = [];
+  const metaIdxs: { idx: number; role: ColumnRole }[] = [];
+  table.roles.forEach((role, idx) => {
+    if (['lesson', 'topic', 'activity', 'assignment', 'assessment', 'quiz', 'exam', 'reading', 'resource'].includes(role)) {
+      lessonIdxs.push(idx);
+    } else if (['date', 'time', 'duration', 'description', 'notes', 'instructor'].includes(role)) {
+      metaIdxs.push({ idx, role });
+    }
+  });
+  if (lessonIdxs.length === 0) return;
+
+  const durationFromRow = (row: string[]): number | null => {
+    for (const { idx, role } of metaIdxs) {
+      if (role !== 'duration') continue;
+      const parsed = parseExplicitDuration(cleanCell(row[idx]));
+      if (parsed !== null) return parsed;
+    }
+    // Also look for inline durations inside lesson cells.
+    for (const idx of lessonIdxs) {
+      const parsed = parseExplicitDuration(cleanCell(row[idx]));
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  };
+
+  // Grading/assessment tables populate nothing here — the caller decides
+  // whether to surface them as assessment metadata (§6.4). A grading table
+  // has an assessment/weight column and no group column.
+  const isGradingTable = !table.roles.includes('group') &&
+    table.roles.includes('assessment') &&
+    lessonIdxs.length === 1;
+
+  let lastGroup = '';
+  let currentModule: ExtractedModule | null = null;
+
+  for (const row of table.rows) {
+    const cells = row.map(cleanCell);
+    if (!cells.some((c) => c.length >= 3)) continue;
+
+    // Group cell: use it; when blank, inherit the previous group ONLY when
+    // the table has a group column (continuation rows).
+    let groupTitle = '';
+    if (groupIdx >= 0) {
+      groupTitle = cells[groupIdx];
+      if (!groupTitle && lastGroup) groupTitle = lastGroup;
+      if (groupTitle) lastGroup = groupTitle;
+    }
+
+    if (isGradingTable) continue; // handled by the metadata layer, not structure
+
+    for (const idx of lessonIdxs) {
+      const title = cells[idx];
+      if (!title || title.length < 3 || title.length > 160) continue;
+      if (!acceptHeading(title)) continue;
+      const key = title.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const lesson: ExtractedLesson = { title, durationMinutes: durationFromRow(row) };
+      sink.acceptedLines.push(title);
+      if (groupTitle) {
+        const moduleKey = groupTitle.toLowerCase();
+        if (!currentModule || currentModule.title.toLowerCase() !== moduleKey) {
+          currentModule = sink.modules.find((m) => m.title.toLowerCase() === moduleKey) ?? null;
+          if (!currentModule) {
+            currentModule = { title: groupTitle, lessons: [] };
+            sink.modules.push(currentModule);
+          }
+        }
+        currentModule.lessons.push(lesson);
+      } else {
+        sink.orphanLessons.push(lesson);
+      }
+    }
+  }
+}
+
+/** Extract HTML <table> blocks (rowspan/colspan-aware) as a fallback when
+ *  Firecrawl's markdown conversion loses table structure. */
+export function extractHtmlTables(html: string): NormalisedTable[] {
+  const tables: NormalisedTable[] = [];
+  const tableRe = /<table[\s\S]*?<\/table>/gi;
+  let tm: RegExpExecArray | null;
+  while ((tm = tableRe.exec(html)) !== null && tables.length < 12) {
+    const tableHtml = tm[0];
+    const rowRe = /<tr[\s\S]*?<\/tr>/gi;
+    const rows: string[][] = [];
+    const grid: (string | null)[][] = [];
+    let rm: RegExpExecArray | null;
+    let rowIndex = 0;
+    while ((rm = rowRe.exec(tableHtml)) !== null) {
+      const rowHtml = rm[0];
+      const cellRe = /<(t[dh])[^>]*>([\s\S]*?)<\/\1>/gi;
+      let cm: RegExpExecArray | null;
+      let col = 0;
+      const rowCells: string[] = [];
+      const isHeaderRow = /<th[\s>]/i.test(rowHtml);
+      while ((cm = cellRe.exec(rowHtml)) !== null) {
+        const attrs = cm[0].slice(0, cm[0].indexOf('>'));
+        const colspan = Number(attrs.match(/colspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
+        const rowspan = Number(attrs.match(/rowspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
+        const text = decodeEntities(cm[2].replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+        while (grid[rowIndex]?.[col] !== undefined && grid[rowIndex]?.[col] !== null) col += 1;
+        for (let r = 0; r < rowspan; r++) {
+          for (let c = 0; c < colspan; c++) {
+            grid[rowIndex + r] ??= [];
+            grid[rowIndex + r][col + c] = r === 0 ? text : null; // continuation cells stay empty
+          }
+        }
+        rowCells.push(text);
+        col += colspan;
+      }
+      void isHeaderRow;
+      rowIndex += 1;
+    }
+    if (grid.length < 3) continue; // need header + >=2 data rows
+    const header = grid[0].map((c) => c ?? '');
+    const dataRows = grid.slice(1).map((r) => r.map((c) => c ?? ''));
+    tables.push(finaliseTable(header, dataRows));
+    rows.push(...dataRows);
+    void rows;
+  }
+  return tables;
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
 // ------------------------------------------------------------- structure extraction
 
 export interface ExtractedLesson {
@@ -138,10 +407,17 @@ const MARKETING_PATTERN =
  * Deterministic course-structure extraction from Markdown.
  * Hierarchy rule: `#/##` headings matching syllabus vocabulary open a
  * module; list items / numbered items / ### lines are lessons under the
- * most recent module. Navigation junk, marketing lines and non-syllabus
- * headings are rejected (counted, never emitted). Order is preserved.
+ * most recent module. Markdown tables (GFM) are parsed through the shared
+ * table layer and merged into the same canonical structure; HTML tables are
+ * recovered from the raw HTML when provided. Navigation junk, marketing
+ * lines and non-syllabus headings are rejected (counted, never emitted).
+ * Order is preserved: tables enter the structure at their position in the
+ * document flow.
  */
-export function extractStructureFromMarkdown(markdown: string): ExtractedStructure {
+export function extractStructureFromMarkdown(
+  markdown: string,
+  html?: string,
+): ExtractedStructure {
   const modules: ExtractedModule[] = [];
   const orphanLessons: ExtractedLesson[] = [];
   const acceptedLines: string[] = [];
@@ -159,7 +435,39 @@ export function extractStructureFromMarkdown(markdown: string): ExtractedStructu
   let sawAnyModuleHeading = false;
   let insideRejectedSection = false;
 
-  for (const rawLine of markdown.split(/\r?\n/)) {
+  // Split into segments: consecutive table lines stay together so each
+  // markdown table reaches the table parser as one block.
+  const segments: { kind: 'table' | 'line'; text: string }[] = [];
+  const lines = markdown.split(/\r?\n/);
+  let tableBuffer: string[] = [];
+  const flushTable = () => {
+    if (tableBuffer.length > 0) {
+      segments.push({ kind: 'table', text: tableBuffer.join('\n') });
+      tableBuffer = [];
+    }
+  };
+  for (const rawLine of lines) {
+    if (/^\s*\|/.test(rawLine)) {
+      tableBuffer.push(rawLine);
+    } else {
+      flushTable();
+      segments.push({ kind: 'line', text: rawLine });
+    }
+  }
+  flushTable();
+
+  for (const segment of segments) {
+    if (segment.kind === 'table') {
+      const table = parseMarkdownTable(segment.text);
+      if (table && isScheduleTable(table)) {
+        tableToStructure(table, { modules, orphanLessons, acceptedLines }, seen);
+      } else {
+        rejectedCount += 1;
+      }
+      continue;
+    }
+
+    const rawLine = segment.text;
     const line = rawLine.trim();
     if (!line) continue;
 
@@ -226,6 +534,17 @@ export function extractStructureFromMarkdown(markdown: string): ExtractedStructu
   // Dedup lessons that duplicate their module title.
   for (const mod of modules) {
     mod.lessons = mod.lessons.filter((l) => l.title.toLowerCase() !== mod.title.toLowerCase());
+  }
+
+  // HTML recovery (§6.1): when Firecrawl's markdown conversion lost the
+  // tables (no markdown tables were found) but the page HTML has real
+  // tables, run the same table layer over the HTML.
+  if (html && acceptedLines.filter((l) => /^\s*\|/.test(l)).length === 0) {
+    for (const table of extractHtmlTables(html)) {
+      if (isScheduleTable(table)) {
+        tableToStructure(table, { modules, orphanLessons, acceptedLines }, seen);
+      }
+    }
   }
 
   return { modules, orphanLessons, acceptedLines, rejectedCount };

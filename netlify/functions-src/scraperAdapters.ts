@@ -49,12 +49,22 @@ export type ScraperExtractionResult = {
   modules: string[];
   lessons: string[];
   markdown?: string;
+  /** Page HTML (for HTML-table recovery and richer metadata extraction). */
+  html?: string;
   /** Same-site links from the page (absolute URLs, deduped, capped). */
   links?: { text: string; href: string }[];
   /** Heading lines in document order (for scoring + deterministic outline). */
   headings?: string[];
   /** Credits the API reported for this operation, when present. */
   creditsUsed?: number | null;
+  /** Firecrawl metadata object (canonical URL, OG data, keywords, …). */
+  sourceMetadata?: {
+    canonicalUrl: string | null;
+    sourceUrl: string | null;
+    keywords: string[];
+    openGraph: Record<string, string>;
+    statusCode: number | null;
+  };
   error?: string;
 };
 
@@ -106,8 +116,11 @@ export function extractMarkdownOutline(markdown: string): {
 }
 
 /**
- * Primary web extraction adapter: Firecrawl (/v1/scrape).
- * Bounded single-page extraction; never crawls entire sites.
+ * Primary web extraction adapter: Firecrawl v2 scrape (POST /v2/scrape).
+ * Phase 5E §2: every eligible URL-intake request goes through Firecrawl
+ * first; the request keeps navigation/tables (onlyMainContent: false) so
+ * syllabus discovery can find linked course pages. Bounded single-page
+ * extraction; never crawls entire sites.
  */
 export async function extractWithFirecrawl(
   targetUrl: string,
@@ -131,7 +144,7 @@ export async function extractWithFirecrawl(
     };
   }
 
-  const endpoint = `${baseUrl.replace(/\/$/, '')}/v1/scrape`;
+  const endpoint = `${baseUrl.replace(/\/$/, '')}/v2/scrape`;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -145,11 +158,11 @@ export async function extractWithFirecrawl(
       headers,
       body: JSON.stringify({
         url: targetUrl,
-        formats: ['markdown', 'html'],
-        onlyMainContent: true,
-        timeout: 10_000,
+        formats: ['markdown', 'html', 'links'],
+        onlyMainContent: false,
+        timeout: 15_000,
       }),
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(20_000),
     });
 
     if (!response.ok) {
@@ -174,13 +187,20 @@ export async function extractWithFirecrawl(
       data?: {
         markdown?: string;
         html?: string;
-        links?: { url?: string; text?: string }[];
+        // v2 link representation varies: strings, {url}, {url, text}, or
+        // objects that wrap the URL in another field. Normalised below.
+        links?: unknown;
         metadata?: {
           title?: string;
           description?: string;
           language?: string;
           siteName?: string;
+          sourceURL?: string;
+          url?: string;
+          canonicalUrl?: string;
           statusCode?: number;
+          keywords?: string | string[];
+          openGraph?: Record<string, string>;
         };
       };
     };
@@ -206,14 +226,35 @@ export async function extractWithFirecrawl(
     const htmlExtracted = html ? extractPageContent(html) : null;
     const mdExtracted = md ? extractMarkdownOutline(md) : null;
 
+    // Normalise the v2 link representation: accept plain strings and the
+    // object shapes Firecrawl has used ({url}, {url, text}, {href}, {link}).
+    const normalisedLinks: { text: string; href: string }[] = [];
+    for (const raw of Array.isArray(payload.data.links) ? payload.data.links : []) {
+      let href = '';
+      let text = '';
+      if (typeof raw === 'string') {
+        href = raw;
+      } else if (raw && typeof raw === 'object') {
+        const obj = raw as Record<string, unknown>;
+        href =
+          (typeof obj.url === 'string' && obj.url) ||
+          (typeof obj.href === 'string' && obj.href) ||
+          (typeof obj.link === 'string' && obj.link) ||
+          '';
+        text = typeof obj.text === 'string' ? obj.text : '';
+        if (!href && typeof obj.content === 'string') text = obj.content;
+      }
+      if (href) normalisedLinks.push({ text: text.trim(), href });
+    }
+
     // Normalise links: same-site only, absolute, deduped, capped.
     const origin = (() => { try { return new URL(targetUrl).origin; } catch { return ''; } })();
     const seen = new Set<string>();
     const links: { text: string; href: string }[] = [];
-    for (const l of payload.data.links ?? []) {
-      if (!l.url || links.length >= 120) continue;
+    for (const l of normalisedLinks) {
+      if (!l.href || links.length >= 120) continue;
       let abs: URL;
-      try { abs = new URL(l.url, targetUrl); } catch { continue; }
+      try { abs = new URL(l.href, targetUrl); } catch { continue; }
       if (abs.protocol !== 'https:' || abs.origin !== origin) continue;
       const key = abs.pathname + abs.search;
       if (seen.has(key)) continue;
@@ -245,9 +286,24 @@ export async function extractWithFirecrawl(
       modules: mdExtracted?.modules ?? [],
       lessons: mdExtracted?.lessons ?? [],
       markdown: md,
+      html,
       links,
       headings,
       creditsUsed: payload.creditsUsed ?? null,
+      sourceMetadata: {
+        canonicalUrl:
+          payload.data.metadata?.canonicalUrl ??
+          payload.data.metadata?.url ??
+          null,
+        sourceUrl: payload.data.metadata?.sourceURL ?? null,
+        keywords: Array.isArray(payload.data.metadata?.keywords)
+          ? payload.data.metadata.keywords
+          : payload.data.metadata?.keywords
+            ? payload.data.metadata.keywords.split(',').map((k) => k.trim()).filter(Boolean)
+            : [],
+        openGraph: payload.data.metadata?.openGraph ?? {},
+        statusCode: payload.data.metadata?.statusCode ?? null,
+      },
     };
   } catch (err) {
     return {

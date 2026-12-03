@@ -79,6 +79,20 @@ export const githubImportMetadataSchema = z.object({
 });
 export type GitHubImportMetadata = z.infer<typeof githubImportMetadataSchema>;
 
+/**
+ * Phase 5E §4.2: recognised metadata with no dedicated form input.
+ * Preserved verbatim and shown in Review's "Additional detected information"
+ * panel — never discarded at the schema boundary. Typed and optional so the
+ * mapping stays backward-compatible.
+ */
+export const additionalDetectedEntrySchema = z.object({
+  label: z.string().min(1).max(80),
+  value: z.string().max(600),
+  provenance: z.enum(['source_stated', 'derived', 'ai_proposed', 'unknown', 'user_entered']),
+  sourceUrl: z.string().url().optional(),
+});
+export type AdditionalDetectedEntry = z.infer<typeof additionalDetectedEntrySchema>;
+
 export const courseDraftSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   title: provenanced(z.string().trim().min(1, 'Course title is required')),
@@ -100,6 +114,7 @@ export const courseDraftSchema = z.object({
   sourceLicense: z.string().max(200).nullable().optional(),
   sourceAttribution: z.string().max(500).nullable().optional(),
   githubMetadata: githubImportMetadataSchema.nullable().optional(),
+  additionalDetected: z.array(additionalDetectedEntrySchema).max(40).optional(),
   modules: z.array(moduleDraftSchema).default([]),
   missingFields: z.array(z.string()).default([]),
   assumptions: z.array(z.string()).default([]),

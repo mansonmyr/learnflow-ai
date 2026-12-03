@@ -49,12 +49,15 @@ import {
   extractWithFirecrawl,
   extractWithLlmScraper,
 } from './scraperAdapters';
+import type { CourseMetadataResult } from './courseMetadata';
 import {
   scoreSyllabusLinks,
   extractStructureFromMarkdown,
+  extractHtmlTables,
   mergeStructures,
   novelFraction,
 } from './syllabusDiscovery';
+import { extractCourseMetadata } from './courseMetadata';
 
 // ---------------------------------------------------------------- constants
 
@@ -161,6 +164,10 @@ export type ReaderResponse = {
       pagesRetrieved: number;
       creditsUsed: number | null;
     };
+    /** Phase 5E §4: comprehensive metadata (per-field provenance). */
+    courseMetadata?: CourseMetadataResult;
+    /** Phase 5E §4.2: recognised fields with no form input, preserved. */
+    additionalMetadata?: CourseMetadataResult['additionalMetadata'];
   };
 };
 
@@ -632,7 +639,20 @@ function checkRateLimit(uid: string): boolean {
 }
 
 
-// ---------------------------------------------------------------- adapters
+// ---------------------------------------------------------------- helpers
+
+/** Convert an explicit total-study duration phrase ("3 hours", "45 minutes")
+ *  to minutes. Week/day spans are course duration, not study time — they
+ *  never become durationMinutes (never invent a duration, §4.C). */
+function parseTotalDurationMinutes(phrase: string): number | null {
+  const m = phrase.match(/(\d{1,3}(?:\.\d)?)\s*(hours?|hrs|minutes?|mins)\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return m[2].toLowerCase().startsWith('h') ? Math.round(n * 60) : Math.round(n);
+}
+
+
 
 /** Convert UnifiedCourseMetadata into a ReaderResponse, preserving structure. */
 function unifiedToResponse(meta: UnifiedCourseMetadata): ReaderResponse {
@@ -849,16 +869,21 @@ export default async function handler(request: Request): Promise<Response> {
   // cleanly to the built-in SSRF-hardened GET + HTML/JSON-LD extraction.
   const firecrawlResult = await extractWithFirecrawl(url.toString());
   if (firecrawlResult.ok && (firecrawlResult.title || firecrawlResult.description)) {
-    const landingStructure = extractStructureFromMarkdown(firecrawlResult.markdown ?? '');
+    const landingStructure = extractStructureFromMarkdown(
+      firecrawlResult.markdown ?? '',
+      firecrawlResult.html,
+    );
 
-    // --- Syllabus discovery: score links; scrape the best candidate when
-    // the landing page itself lacks a real structure.
+    // --- Syllabus discovery (Phase 5E §3): score every same-origin link by
+    // anchor text + URL path using the full curriculum vocabulary; retrieve
+    // up to 4 candidates (≤5 pages total including the landing page), stop
+    // early when a candidate yields a real structure. Depth: one hop.
     const retrievedPages: { url: string; structure: ReturnType<typeof extractStructureFromMarkdown> }[] = [
       { url: url.toString(), structure: landingStructure },
     ];
-    let syllabusNote = '';
-    if (landingStructure.modules.length === 0 && (firecrawlResult.links?.length ?? 0) > 0) {
-      const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 2);
+    const discoveryNotes: string[] = [];
+    if ((firecrawlResult.links?.length ?? 0) > 0) {
+      const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 6);
       for (const candidate of candidates) {
         if (retrievedPages.length >= 5) break;
         // Validate the destination with the same SSRF/policy gate.
@@ -866,7 +891,10 @@ export default async function handler(request: Request): Promise<Response> {
         if (!dest.ok) continue;
         const candidateFetch = await extractWithFirecrawl(candidate.url);
         if (!candidateFetch.ok || !candidateFetch.markdown) continue;
-        const candidateStructure = extractStructureFromMarkdown(candidateFetch.markdown);
+        const candidateStructure = extractStructureFromMarkdown(
+          candidateFetch.markdown,
+          candidateFetch.html,
+        );
         if (candidateStructure.modules.length === 0 && candidateStructure.orphanLessons.length < 3) continue;
         // Dedupe: skip when the candidate page is mostly a duplicate of what
         // we already have (novel content below 15%).
@@ -876,12 +904,32 @@ export default async function handler(request: Request): Promise<Response> {
         const candidateText = candidateStructure.acceptedLines.join(' ');
         if (novelFraction(candidateText, existingText) < 0.15) continue;
         retrievedPages.push({ url: candidate.url, structure: candidateStructure });
-        syllabusNote = ` Syllabus retrieved from ${candidate.url} (link: "${candidate.anchorText}").`;
-        break; // one targeted hop keeps the budget small
+        discoveryNotes.push(`"${candidate.anchorText}" → ${candidate.url}`);
+        // Landing page had real structure AND we have one supplement: the
+        // budget is best spent on distinct sources, keep going until the
+        // page cap or candidate list ends.
+        if (retrievedPages.length >= 5) break;
       }
     }
+    const syllabusNote = discoveryNotes.length > 0
+      ? ` Syllabus pages retrieved: ${discoveryNotes.join('; ')}.`
+      : '';
 
     const merged = mergeStructures(retrievedPages.map((p) => ({ structure: p.structure, sourceUrl: p.url })));
+    // Phase 5E §4: comprehensive metadata from all retrieved pages' content.
+    const allTables = retrievedPages.flatMap((p) => extractHtmlTables(p.structure.acceptedLines.join('\n')));
+    const courseMetadata = extractCourseMetadata(
+      retrievedPages.map((p) => p.structure.acceptedLines.join('\n')).join('\n') ||
+        (firecrawlResult.markdown ?? ''),
+      firecrawlResult.html ?? '',
+      {
+        keywords: firecrawlResult.sourceMetadata?.keywords,
+        canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? undefined,
+        openGraph: firecrawlResult.sourceMetadata?.openGraph,
+      },
+      allTables,
+      url.toString(),
+    );
     const moduleTitles = merged.modules.map((m) => m.title);
     const lessonTitles = merged.modules.flatMap((m) => m.lessons.map((l) =>
       l.durationMinutes !== null ? `${l.title} (${l.durationMinutes} min)` : l.title,
@@ -897,11 +945,26 @@ export default async function handler(request: Request): Promise<Response> {
       content: {
         title: { value: firecrawlResult.title, provenance: 'permitted_public_metadata' },
         description: { value: firecrawlResult.description, provenance: 'permitted_public_metadata' },
-        instructors: { value: [], provenance: 'unverified' },
-        institution: { value: firecrawlResult.provider, provenance: 'permitted_public_metadata' },
+        instructors: {
+          value: courseMetadata.instructors.value,
+          provenance: courseMetadata.instructors.value.length ? 'permitted_public_metadata' : 'unverified',
+        },
+        institution: {
+          value: courseMetadata.institution.value ?? firecrawlResult.provider,
+          provenance: (courseMetadata.institution.value ?? firecrawlResult.provider) ? 'permitted_public_metadata' : 'unverified',
+        },
         language: { value: firecrawlResult.language, provenance: 'permitted_public_metadata' },
-        durationMinutes: { value: null, provenance: 'unverified' },
-        learningObjectives: { value: [], provenance: 'unverified' },
+        durationMinutes: {
+          // Only explicit statements produce a duration — never an invention.
+          value: courseMetadata.totalDuration.value
+            ? parseTotalDurationMinutes(courseMetadata.totalDuration.value)
+            : null,
+          provenance: courseMetadata.totalDuration.value ? 'permitted_public_metadata' : 'unverified',
+        },
+        learningObjectives: {
+          value: courseMetadata.learningObjectives.value.slice(0, 12),
+          provenance: courseMetadata.learningObjectives.value.length ? 'permitted_public_metadata' : 'unverified',
+        },
         modules: {
           value: moduleTitles,
           provenance: moduleTitles.length ? 'permitted_public_metadata' : 'unverified',
@@ -928,6 +991,8 @@ export default async function handler(request: Request): Promise<Response> {
           pagesRetrieved: retrievedPages.length,
           creditsUsed: firecrawlResult.creditsUsed ?? null,
         },
+        courseMetadata,
+        additionalMetadata: courseMetadata.additionalMetadata,
         aiProcessingPermitted: false,
         dataUsePermission: 'unverified',
         permissions: {

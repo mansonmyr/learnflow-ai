@@ -48,6 +48,118 @@ function nextLocalId(prefix: string) {
   return `new-${prefix}-${localIdCounter}`;
 }
 
+// ---------------------------------------------------------------- Phase 5E auto-fill
+
+type OutlineModules = { title: string; lessons: { title: string; durationMinutes: number | null }[] }[];
+
+/** Prefill-only helper: returns `base` when the incoming value is empty,
+ *  otherwise keeps what the learner entered (§12: never overwrite edits). */
+function prefillField<T>(
+  base: { value: T | null; provenance: string },
+  incoming: { value: T | null; provenance: string },
+  incomingProvenance: 'source_stated' | 'derived',
+): { value: T | null; provenance: string } {
+  if (base.value !== null && base.value !== undefined && base.value !== ('' as unknown as T)) return base;
+  if (incoming.value === null || incoming.value === undefined) return base;
+  return { value: incoming.value, provenance: incomingProvenance };
+}
+
+/** Build module draft objects from a retrieved outline (same mapping the
+ *  manual "Import this outline" button uses). */
+function buildOutlineModules(outline: OutlineModules, url: string): ModuleDraft[] {
+  return outline.map((m, i) => ({
+    localId: nextLocalId('mod'),
+    title: m.title,
+    description: { value: null, provenance: 'unknown' },
+    sortOrder: i,
+    estimatedMinutes: { value: null, provenance: 'unknown' },
+    tasks: m.lessons.map((l, j) => ({
+      localId: nextLocalId('task'),
+      title: l.title,
+      sortOrder: j,
+      estimatedMinutes:
+        l.durationMinutes !== null
+          ? ({ value: l.durationMinutes, provenance: 'source_stated' } as const)
+          : ({ value: null, provenance: 'unknown' } as const),
+      dueDate: { value: null, provenance: 'unknown' } as const,
+      sourcePage: null,
+      sourceUrl: url,
+      completedMinutes: 0,
+    })),
+  }));
+}
+
+/** Apply the server's courseMetadata + additionalMetadata to a draft,
+ *  prefill-only. Uncertain/absent fields stay untouched. */
+function prefillFromCourseMetadata(
+  d: CourseDraft,
+  meta: CourseMetadata | undefined,
+  extra: AdditionalMetadataEntry[] | undefined,
+  sourceUrl: string,
+): CourseDraft {
+  if (!meta) return d;
+
+  const updated: CourseDraft = {
+    ...d,
+    prerequisites: meta.prerequisites?.value
+      ? prefillField(d.prerequisites, { value: meta.prerequisites.value, provenance: 'source_stated' }, 'source_stated')
+      : d.prerequisites,
+    estimatedTotalMinutes:
+      meta.totalDuration?.value && meta.totalDuration.value.match(/hour/i)
+        ? prefillField(
+            d.estimatedTotalMinutes,
+            {
+              value: (() => {
+                const m = meta.totalDuration.value.match(/(\d+(?:\.\d)?)\s*hours?/i);
+                return m ? Math.round(Number(m[1]) * 60) : null;
+              })(),
+              provenance: 'source_stated',
+            },
+            'source_stated',
+          )
+        : d.estimatedTotalMinutes,
+    weeklyWorkloadMinutes:
+      meta.weeklyWorkload?.value && meta.weeklyWorkload.value.match(/hour/i)
+        ? prefillField(
+            d.weeklyWorkloadMinutes,
+            {
+              value: (() => {
+                const m = meta.weeklyWorkload.value.match(/(\d+(?:\.\d)?)\s*hours?/i);
+                return m ? Math.round(Number(m[1]) * 60) : null;
+              })(),
+              provenance: 'source_stated',
+            },
+            'source_stated',
+          )
+        : d.weeklyWorkloadMinutes,
+    startDate: meta.startDate?.value
+      ? prefillField(d.startDate, { value: meta.startDate.value, provenance: 'source_stated' }, 'source_stated')
+      : d.startDate,
+    assessmentDeadline: meta.endDate?.value
+      ? prefillField(d.assessmentDeadline, { value: meta.endDate.value, provenance: 'source_stated' }, 'source_stated')
+      : d.assessmentDeadline,
+    // Comprehensive metadata is preserved for the Review stage's
+    // "Additional detected information" panel (§4.2/§12).
+    additionalDetected: [
+      ...(extra ?? []).map((e) => ({ label: e.label, value: e.value, provenance: e.provenance, sourceUrl: e.sourceUrl ?? sourceUrl })),
+      ...Object.entries(meta)
+        .filter(([key, v]) => {
+          if (!v || typeof v !== 'object' || !('value' in (v as object))) return false;
+          const fv = (v as { value: unknown }).value;
+          if (fv === null || fv === undefined || (Array.isArray(fv) && fv.length === 0)) return false;
+          return !['description', 'language', 'subject'].includes(key);
+        })
+        .map(([key, v]) => ({
+          label: key,
+          value: String((v as { value: unknown }).value),
+          provenance: (v as { provenance: string }).provenance,
+          sourceUrl,
+        })),
+    ].slice(0, 40),
+  };
+  return updated;
+}
+
 type WizardMode = 'create' | 'edit';
 
 export default function CourseWizardPage() {
@@ -416,6 +528,33 @@ export default function CourseWizardPage() {
                 );
                 setReaderResult(result);
                 setReaderBusy(false);
+                // Phase 5E §5: automatic population — no extra click. When
+                // retrieval succeeded, prefill the draft from the outline +
+                // metadata immediately. Prefill-only: fields the learner
+                // already edited are never overwritten.
+                if (result.ok) {
+                  const m = result.metadata;
+                  const outline = m.draftOutline;
+                  setDraft((d) => {
+                    let next = d;
+                    if (outline && outline.modules.length > 0 && d.modules.length === 0) {
+                      next = validateCourseDraft({
+                        ...d,
+                        sourceType: 'url_reference',
+                        sourceUrl: m.url,
+                        importNote: `Syllabus auto-imported from ${m.url} via ${m.retrievalMethod}. Review every module and lesson against the source before saving.`,
+                        modules: buildOutlineModules(outline.modules, m.url),
+                        assumptions: [
+                          'Module and lesson titles come from the retrieved syllabus page(s): ' + outline.sources.join(', '),
+                          'Durations are kept only where the source stated them; everything else stays unknown.',
+                        ],
+                      });
+                    }
+                    return validateCourseDraft(
+                      prefillFromCourseMetadata(next, m.courseMetadata, m.additionalMetadata, m.url),
+                    );
+                  });
+                }
               }}
               onUrlSaved={(normalized, provider) => {
                 sessionStorage.setItem('learnflow-intake-url', normalized);
@@ -2298,6 +2437,26 @@ function ReviewStage({
           ))}
         </dl>
       </div>
+
+      {draft.additionalDetected && draft.additionalDetected.length > 0 && (
+        <div className="glass-inner review-section">
+          <div className="review-section-header">
+            <h3>Additional detected information</h3>
+          </div>
+          <p className="muted">
+            Recognised in the source but without a dedicated form field. Included with the
+            saved course for reference — edit or ignore as you see fit.
+          </p>
+          <dl className="review-list">
+            {draft.additionalDetected.map((entry, i) => (
+              <div className="review-row" key={`${entry.label}-${i}`}>
+                <dt>{entry.label} <span className="chip">{entry.provenance.replace('_', ' ')}</span></dt>
+                <dd>{entry.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
 
       {draft.githubMetadata && (
         <div className="glass-inner review-section">

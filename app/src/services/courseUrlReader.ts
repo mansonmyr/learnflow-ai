@@ -37,6 +37,45 @@ export type ReaderStatus =
   | 'temporary_failure' // 429/5xx explicitly
   | 'unsupported_content'; // fetched but not HTML
 
+/** Phase 5E §4: typed metadata mirrored from the server contract. */
+export type AdditionalMetadataEntry = {
+  label: string;
+  value: string;
+  provenance: string;
+  sourceUrl?: string;
+};
+
+export type CourseMetadata = {
+  subtitle?: { value: string | null; provenance: string };
+  courseCode?: { value: string | null; provenance: string };
+  institution?: { value: string | null; provenance: string };
+  department?: { value: string | null; provenance: string };
+  subject?: { value: string | null; provenance: string };
+  keywords?: { value: string[]; provenance: string };
+  canonicalUrl?: { value: string | null; provenance: string };
+  lastUpdated?: { value: string | null; provenance: string };
+  academicLevel?: { value: string | null; provenance: string };
+  difficulty?: { value: string | null; provenance: string };
+  prerequisites?: { value: string | null; provenance: string };
+  learningObjectives?: { value: string[]; provenance: string };
+  instructors?: { value: string[]; provenance: string };
+  requiredTextbooks?: { value: string[]; provenance: string };
+  totalDuration?: { value: string | null; provenance: string };
+  weeksCount?: { value: number | null; provenance: string };
+  weeklyWorkload?: { value: string | null; provenance: string };
+  startDate?: { value: string | null; provenance: string };
+  endDate?: { value: string | null; provenance: string };
+  deliveryMode?: { value: string | null; provenance: string };
+  pacing?: { value: string | null; provenance: string };
+  certificate?: { value: string | null; provenance: string };
+  credits?: { value: string | null; provenance: string };
+  assessmentSummary?: { value: string | null; provenance: string };
+  gradingPolicy?: { value: string | null; provenance: string };
+  fee?: { value: string | null; provenance: string };
+  isFree?: { value: boolean | null; provenance: string };
+  channels?: string[];
+};
+
 export type ExtractedCourseMetadata = {
   title: string | null;
   description: string | null;
@@ -70,6 +109,10 @@ export type ExtractedCourseMetadata = {
     pagesRetrieved: number;
     creditsUsed: number | null;
   };
+  /** Phase 5E §4: comprehensive per-field metadata from the server. */
+  courseMetadata?: CourseMetadata;
+  /** Phase 5E §4.2: recognised fields with no form input, preserved. */
+  additionalMetadata?: AdditionalMetadataEntry[];
   /** Per-facet permission model from the provider connector. */
   permissions: {
     officialApiAuthorisation: string;
@@ -359,6 +402,8 @@ export async function readCoursePage(
         pagesRetrieved: number;
         creditsUsed: number | null;
       };
+      courseMetadata?: CourseMetadata;
+      additionalMetadata?: AdditionalMetadataEntry[];
     };
   };
 
@@ -454,6 +499,8 @@ export async function readCoursePage(
       dataUsePermission: content.dataUsePermission,
       metadataStoragePermitted: content.permissions.metadataStorage === 'granted',
       draftOutline: content.draftOutline,
+      courseMetadata: content.courseMetadata,
+      additionalMetadata: content.additionalMetadata,
       permissions: content.permissions,
       provenance: {
         title: content.title.provenance,
