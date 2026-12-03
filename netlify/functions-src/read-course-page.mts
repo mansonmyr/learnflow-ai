@@ -804,12 +804,28 @@ export default async function handler(request: Request): Promise<Response> {
 
   // 5. Official-API adapters run before page reading: authorised retrieval
   // beats scraping whenever the provider offers a verified public API.
+  // Phase 5E.1: a catalog API that returns NO module outline (Coursera's
+  // public Catalog API has no lesson data) does not satisfy course-intake —
+  // fall through to Firecrawl and MERGE: API metadata (confirmed provider
+  // fields) + scraped outline. The API result is still preferred when it
+  // actually contains a syllabus structure.
+  let courseraApiMeta: UnifiedCourseMetadata | null = null;
   const adapter = adapterFor(url.hostname);
   if (adapter.fetchViaApi) {
     const courseId = adapter.parseCourseId(url) ?? '';
     try {
       const apiMeta = await adapter.fetchViaApi(url, courseId);
-      return json(unifiedToResponse(apiMeta));
+      const apiHasOutline =
+        apiMeta.modules.value.length > 0 ||
+        apiMeta.lessons.value.length > 0 ||
+        apiMeta.learningObjectives.value.length > 0;
+      if (apiHasOutline) {
+        return json(unifiedToResponse(apiMeta));
+      }
+      // API gave identity only — keep it and let Firecrawl supply the
+      // outline below (the merged response prefers API provenance for
+      // identity fields; scraped outline for modules).
+      courseraApiMeta = apiMeta;
     } catch (apiError) {
       const reason = apiError instanceof Error ? apiError.message : String(apiError);
       // Credential/config problems are reported clearly — NOT as network
@@ -996,8 +1012,17 @@ export default async function handler(request: Request): Promise<Response> {
         : 'Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.',
       url: url.toString(),
       content: {
-        title: { value: firecrawlResult.title, provenance: 'permitted_public_metadata' },
-        description: { value: firecrawlResult.description, provenance: 'permitted_public_metadata' },
+        // Phase 5E.1: when the provider's catalog API supplied identity
+        // fields (Coursera), prefer those — confirmed_api provenance beats
+        // scraped metadata.
+        title: {
+          value: courseraApiMeta?.title.value ?? firecrawlResult.title,
+          provenance: courseraApiMeta?.title.value ? 'confirmed_api' : 'permitted_public_metadata',
+        },
+        description: {
+          value: courseraApiMeta?.description.value ?? firecrawlResult.description,
+          provenance: courseraApiMeta?.description.value ? 'confirmed_api' : 'permitted_public_metadata',
+        },
         instructors: {
           value: courseMetadata.instructors.value,
           provenance: courseMetadata.instructors.value.length ? 'permitted_public_metadata' : 'unverified',

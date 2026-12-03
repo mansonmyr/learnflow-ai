@@ -1359,12 +1359,28 @@ function decodeEntities(text) {
   return text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
 }
 var DURATION_PATTERN = /(\d{1,3})\s*(?:-|–|to)?\s*(min|mins|minutes|hrs?|hours?)\b/i;
+var GLUED_DURATION_PATTERN = /[•·]\s*(\d{1,3})\s*(min|mins|minutes|hrs?|hours?)\b/i;
+var TIMESTAMP_PATTERN = /(?:Preview)?(?:^|\s|])(\d{1,3}):(\d{2})\s*$/i;
 function parseExplicitDuration(line) {
   const m = line.match(DURATION_PATTERN);
-  if (!m) return null;
-  const n = Number(m[1]);
-  if (!Number.isFinite(n) || n <= 0 || n > 600) return null;
-  return /min/i.test(m[2]) ? n : n * 60;
+  if (m) {
+    const n = Number(m[1]);
+    if (!Number.isFinite(n) || n <= 0 || n > 600) return null;
+    return /min/i.test(m[2]) ? n : n * 60;
+  }
+  const glued = line.match(GLUED_DURATION_PATTERN);
+  if (glued) {
+    const n = Number(glued[1]);
+    if (!Number.isFinite(n) || n <= 0 || n > 600) return null;
+    return /min/i.test(glued[2]) ? n : n * 60;
+  }
+  const ts = line.match(TIMESTAMP_PATTERN);
+  if (ts) {
+    const minutes = Number(ts[1]) + Number(ts[2]) / 60;
+    if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 600) return null;
+    return Math.round(minutes);
+  }
+  return null;
 }
 var NAV_JUNK_PATTERN = /^(home|courses|all courses|categories|search|menu|log ?in|sign ?up|register|share|enroll now|start learning|browse|see all|view all|show more|load more|read more|learn more|apply now|back|next|previous|related|recommended for you|frequently bought|students also bought|what's included|description|overview$|who is this course for|instructors?|reviews|ratings?|about us|footer|copyright)/i;
 var MARKETING_PATTERN = /\b(buy now|discount|coupon|bestseller|best seller|hot (and|&) new|money[- ]back guarantee|lifetime access|limited time|enroll? (now|today)|30-day guarantee|subtitles|language:|last updated \d|created by)\b/i;
@@ -1413,6 +1429,51 @@ function extractStructureFromMarkdown(markdown, html) {
     const rawLine = segment.text;
     const line = rawLine.trim();
     if (!line) continue;
+    const udemySectionMatch = line.match(/^#{3,4}\s+(.+?)\s*(\d+\s+lectures?\b.*)$/i);
+    if (udemySectionMatch) {
+      const titleText = cleanHeading(udemySectionMatch[1]);
+      if (titleText.length >= 3 && acceptHeading(titleText)) {
+        const moduleTitle = titleText;
+        currentModule = modules.find((m) => m.title.toLowerCase() === moduleTitle.toLowerCase()) ?? (() => {
+          const created = { title: moduleTitle, lessons: [] };
+          modules.push(created);
+          sawAnyModuleHeading = true;
+          acceptedLines.push(moduleTitle);
+          seen.add(moduleTitle.toLowerCase());
+          return created;
+        })();
+        insideRejectedSection = false;
+        continue;
+      }
+    }
+    const courseraTitleMatch = line.match(/^#{3}\s+(.{4,150})$/);
+    if (courseraTitleMatch) {
+      const candidateTitle = cleanHeading(courseraTitleMatch[1]);
+      for (let k = si + 1; k < segments.length; k++) {
+        const nxt = segments[k];
+        if (nxt.kind !== "line") continue;
+        const trimmed = nxt.text.trim();
+        if (!trimmed) continue;
+        const label = trimmed.match(/^(Module|Unit|Week)\s*(\d+)\s*[•·-]?\s*([\d.]+\s*(hours?|hrs?|mins?|minutes?)\s*to\s*complete)?/i);
+        if (label) {
+          const moduleTitle = `${candidateTitle} (${label[1]} ${label[2]})`;
+          if (candidateTitle.length >= 4 && acceptHeading(candidateTitle)) {
+            currentModule = modules.find((m) => m.title.toLowerCase() === moduleTitle.toLowerCase()) ?? (() => {
+              const created = { title: moduleTitle, lessons: [] };
+              modules.push(created);
+              sawAnyModuleHeading = true;
+              acceptedLines.push(moduleTitle);
+              seen.add(moduleTitle.toLowerCase());
+              return created;
+            })();
+            si = k;
+            insideRejectedSection = false;
+          }
+          break;
+        }
+        break;
+      }
+    }
     const weekPairMatch = line.match(/^[-*+]?\s*#{3,4}\s+(Week\s*\d+|Unit\s*\d+|Module\s*\d+)\s*$/i);
     if (weekPairMatch) {
       const groupLabel = weekPairMatch[1].replace(/\s+/g, " ");
@@ -1508,7 +1569,11 @@ function extractStructureFromMarkdown(markdown, html) {
     }
   }
   for (const mod of modules) {
-    mod.lessons = mod.lessons.filter((l) => l.title.toLowerCase() !== mod.title.toLowerCase());
+    const baseTitle = mod.title.replace(/\s*\((?:Module|Unit|Week)\s*\d+\)\s*$/i, "").trim().toLowerCase();
+    mod.lessons = mod.lessons.filter((l) => {
+      const t = l.title.toLowerCase();
+      return t !== mod.title.toLowerCase() && t !== baseTitle;
+    });
   }
   const nonEmptyModules = modules.filter((m) => m.lessons.length > 0);
   const emptyDropped = modules.length - nonEmptyModules.length;
@@ -1530,7 +1595,7 @@ function cleanHeading(text) {
   return text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/\s*#\d+$/, "").trim().slice(0, 160);
 }
 function cleanLesson(line) {
-  return line.replace(/^(?:[-*+]|\d+[.)])\s*/, "").replace(/^#{3,4}\s*/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/\s*\((\d{1,3})\s*(?:min|mins|minutes|hrs?|hours?)\)\s*$/i, "").trim().slice(0, 160);
+  return line.replace(/^(?:[-*+]|\d+[.)])\s*/, "").replace(/^#{3,4}\s*/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/\s*\((\d{1,3})\s*(?:min|mins|minutes|hrs?|hours?)\)\s*$/i, "").replace(/Preview\s*\d{1,2}:\d{2}\s*$/i, "").replace(/\s\d{1,2}:\d{2}\s*$/, "").replace(/[•·]\s*\d{1,3}(?::\d{2}|\s*(?:min|mins|minutes|hrs?|hours?))\s*$/i, "").replace(/([a-z)])\d{1,2}:\d{2}\s*$/i, "$1").trim().slice(0, 160);
 }
 function acceptHeading(text) {
   if (text.length < 3 || text.length > 160) return false;
@@ -2358,12 +2423,17 @@ async function handler(request) {
       message: "Too many page reads in the last hour. Please try again later."
     });
   }
+  let courseraApiMeta = null;
   const adapter = adapterFor(url.hostname);
   if (adapter.fetchViaApi) {
     const courseId = adapter.parseCourseId(url) ?? "";
     try {
       const apiMeta = await adapter.fetchViaApi(url, courseId);
-      return json(unifiedToResponse(apiMeta));
+      const apiHasOutline = apiMeta.modules.value.length > 0 || apiMeta.lessons.value.length > 0 || apiMeta.learningObjectives.value.length > 0;
+      if (apiHasOutline) {
+        return json(unifiedToResponse(apiMeta));
+      }
+      courseraApiMeta = apiMeta;
     } catch (apiError) {
       const reason = apiError instanceof Error ? apiError.message : String(apiError);
       if (reason === "MSLEARN_CREDENTIALS_MISSING" || reason === "MSLEARN_AUTH_FAILED") {
@@ -2483,8 +2553,17 @@ async function handler(request) {
       message: fcSyllabusFound ? `Course page retrieved via Firecrawl. ${merged.modules.length} module(s) and ${merged.totalLessons} lesson(s) extracted.${syllabusNote}` : "Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.",
       url: url.toString(),
       content: {
-        title: { value: firecrawlResult.title, provenance: "permitted_public_metadata" },
-        description: { value: firecrawlResult.description, provenance: "permitted_public_metadata" },
+        // Phase 5E.1: when the provider's catalog API supplied identity
+        // fields (Coursera), prefer those — confirmed_api provenance beats
+        // scraped metadata.
+        title: {
+          value: courseraApiMeta?.title.value ?? firecrawlResult.title,
+          provenance: courseraApiMeta?.title.value ? "confirmed_api" : "permitted_public_metadata"
+        },
+        description: {
+          value: courseraApiMeta?.description.value ?? firecrawlResult.description,
+          provenance: courseraApiMeta?.description.value ? "confirmed_api" : "permitted_public_metadata"
+        },
         instructors: {
           value: courseMetadata.instructors.value,
           provenance: courseMetadata.instructors.value.length ? "permitted_public_metadata" : "unverified"

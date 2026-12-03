@@ -257,3 +257,49 @@ describe('§6.1 list-embedded week headings (FutureLearn pattern)', () => {
     expect(result.orphanLessons).toHaveLength(0);
   });
 });
+
+describe('§6.1 provider-specific accordion patterns', () => {
+  it('Udemy: h3 section with glued lecture stats + glued lesson timestamps', () => {
+    const md = [
+      'Course content',
+      '16 sections • 187 lectures • 24h 57m total length',
+      '### Masterclass Introduction, Success Tips, & Welcome Message4 lectures • 19min',
+      '- The Power of Claude Code & CoworkPreview8:54',
+      '- Claude Masterclass OutlinePreview6:50',
+      '### Claude Chat Mastery13 lectures • 1hr 25min',
+      '- Key Success Tips3:39',
+    ].join('\n');
+    const result = extractStructureFromMarkdown(md);
+    expect(result.modules.map((m) => m.title)).toEqual([
+      'Masterclass Introduction, Success Tips, & Welcome Message',
+      'Claude Chat Mastery',
+    ]);
+    expect(result.modules[0].lessons.map((l) => l.title)).toEqual([
+      'The Power of Claude Code & Cowork',
+      'Claude Masterclass Outline',
+    ]);
+  });
+
+  it('Coursera: title h3 followed by "Module N•X hours to complete" label', () => {
+    const md = [
+      '### Penetration testing',
+      'Module 1•5 hours to complete',
+      "#### What's included",
+      '- Introduction to the course•4 minutes',
+      '- Security testing and ethical hacking•6 minutes',
+      '### Preventative tools',
+      'Module 2•7 hours to complete',
+      '- Blue team: Responsibilities•6 minutes',
+    ].join('\n');
+    const result = extractStructureFromMarkdown(md);
+    expect(result.modules.map((m) => m.title)).toEqual([
+      'Penetration testing (Module 1)',
+      'Preventative tools (Module 2)',
+    ]);
+    // Glued bullet durations parsed into minutes; no invented values.
+    expect(result.modules[0].lessons[0].durationMinutes).toBe(4);
+    expect(result.modules[0].lessons[1].durationMinutes).toBe(6);
+    // Module title never duplicates as its own first lesson.
+    expect(result.modules[0].lessons.map((l) => l.title)).not.toContain('Penetration testing');
+  });
+});

@@ -423,14 +423,31 @@ export interface ExtractedStructure {
 }
 
 const DURATION_PATTERN = /(\d{1,3})\s*(?:-|–|to)?\s*(min|mins|minutes|hrs?|hours?)\b/i;
+/** Coursera/Udemy glued forms: "•4 minutes", "•4:30" (mm:ss), "Preview8:54". */
+const GLUED_DURATION_PATTERN = /[•·]\s*(\d{1,3})\s*(min|mins|minutes|hrs?|hours?)\b/i;
+const TIMESTAMP_PATTERN = /(?:Preview)?(?:^|\s|])(\d{1,3}):(\d{2})\s*$/i;
 
 /** Extract explicit duration in minutes; null when absent or out of range. */
 export function parseExplicitDuration(line: string): number | null {
   const m = line.match(DURATION_PATTERN);
-  if (!m) return null;
-  const n = Number(m[1]);
-  if (!Number.isFinite(n) || n <= 0 || n > 600) return null;
-  return /min/i.test(m[2]) ? n : n * 60;
+  if (m) {
+    const n = Number(m[1]);
+    if (!Number.isFinite(n) || n <= 0 || n > 600) return null;
+    return /min/i.test(m[2]) ? n : n * 60;
+  }
+  const glued = line.match(GLUED_DURATION_PATTERN);
+  if (glued) {
+    const n = Number(glued[1]);
+    if (!Number.isFinite(n) || n <= 0 || n > 600) return null;
+    return /min/i.test(glued[2]) ? n : n * 60;
+  }
+  const ts = line.match(TIMESTAMP_PATTERN);
+  if (ts) {
+    const minutes = Number(ts[1]) + Number(ts[2]) / 60;
+    if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 600) return null;
+    return Math.round(minutes);
+  }
+  return null;
 }
 
 const NAV_JUNK_PATTERN =
@@ -509,6 +526,29 @@ export function extractStructureFromMarkdown(
     const line = rawLine.trim();
     if (!line) continue;
 
+    // Udemy pattern (§6.1): "### Section Title4 lectures • 19min" — the
+    // section's lecture/length stats are GLUED onto the heading text. The
+    // presence of a 'N lectures' stat identifies the heading as a course-
+    // content SECTION heading → a module with the stats stripped.
+    const udemySectionMatch = line.match(/^#{3,4}\s+(.+?)\s*(\d+\s+lectures?\b.*)$/i);
+    if (udemySectionMatch) {
+      const titleText = cleanHeading(udemySectionMatch[1]);
+      if (titleText.length >= 3 && acceptHeading(titleText)) {
+        const moduleTitle = titleText;
+        currentModule = modules.find((m) => m.title.toLowerCase() === moduleTitle.toLowerCase())
+          ?? (() => {
+            const created = { title: moduleTitle, lessons: [] };
+            modules.push(created);
+            sawAnyModuleHeading = true;
+            acceptedLines.push(moduleTitle);
+            seen.add(moduleTitle.toLowerCase());
+            return created;
+          })();
+        insideRejectedSection = false;
+        continue;
+      }
+    }
+
     // h3/h4 heading lines are handled AFTER this block (lesson candidates)
     // EXCEPT the FutureLearn pattern (§6.1): "### Week N" (optionally
     // bullet-prefixed) immediately followed by another h3 carrying the
@@ -519,6 +559,40 @@ export function extractStructureFromMarkdown(
     // CLOSES it. Later h2 sections on the same page ("Prove you're job
     // ready", "Learning on FutureLearn", "Other courses in …") are page
     // scaffolding, never modules.
+    // Coursera pattern (§6.1): "### Module Title" followed by a
+    // "Module N•X hours to complete" line — the group label comes AFTER the
+    // title (inverse of FutureLearn). Merge into "Title (Module N)".
+    const courseraTitleMatch = line.match(/^#{3}\s+(.{4,150})$/);
+    if (courseraTitleMatch) {
+      const candidateTitle = cleanHeading(courseraTitleMatch[1]);
+      for (let k = si + 1; k < segments.length; k++) {
+        const nxt = segments[k];
+        if (nxt.kind !== 'line') continue;
+        const trimmed = nxt.text.trim();
+        if (!trimmed) continue;
+        const label = trimmed.match(/^(Module|Unit|Week)\s*(\d+)\s*[•·-]?\s*([\d.]+\s*(hours?|hrs?|mins?|minutes?)\s*to\s*complete)?/i);
+        if (label) {
+          const moduleTitle = `${candidateTitle} (${label[1]} ${label[2]})`;
+          if (candidateTitle.length >= 4 && acceptHeading(candidateTitle)) {
+            currentModule = modules.find((m) => m.title.toLowerCase() === moduleTitle.toLowerCase())
+              ?? (() => {
+                const created = { title: moduleTitle, lessons: [] };
+                modules.push(created);
+                sawAnyModuleHeading = true;
+                acceptedLines.push(moduleTitle);
+                seen.add(moduleTitle.toLowerCase());
+                return created;
+              })();
+            si = k; // consume the label line
+            insideRejectedSection = false;
+          }
+          break;
+        }
+        // Any other content before a module label → not the Coursera pattern.
+        break;
+      }
+    }
+
     const weekPairMatch = line.match(/^[-*+]?\s*#{3,4}\s+(Week\s*\d+|Unit\s*\d+|Module\s*\d+)\s*$/i);
     if (weekPairMatch) {
       const groupLabel = weekPairMatch[1].replace(/\s+/g, ' ');
@@ -635,9 +709,15 @@ export function extractStructureFromMarkdown(
     }
   }
 
-  // Dedup lessons that duplicate their module title.
+  // Dedup lessons that duplicate their module title — including the
+  // Coursera pattern where "Title (Module N)" derives from an h3 that the
+  // lesson pass also captured as "Title".
   for (const mod of modules) {
-    mod.lessons = mod.lessons.filter((l) => l.title.toLowerCase() !== mod.title.toLowerCase());
+    const baseTitle = mod.title.replace(/\s*\((?:Module|Unit|Week)\s*\d+\)\s*$/i, '').trim().toLowerCase();
+    mod.lessons = mod.lessons.filter((l) => {
+      const t = l.title.toLowerCase();
+      return t !== mod.title.toLowerCase() && t !== baseTitle;
+    });
   }
 
   // §6.5: a module heading with NO accepted lessons under it is page
@@ -694,6 +774,15 @@ function cleanLesson(line: string): string {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/[*_`]/g, '')
     .replace(/\s*\((\d{1,3})\s*(?:min|mins|minutes|hrs?|hours?)\)\s*$/i, '')
+    // Udemy: "TitlePreview8:54" — glued [Pp]review flag + mm:ss timestamp.
+    .replace(/Preview\s*\d{1,2}:\d{2}\s*$/i, '')
+    // Udemy: bare glued timestamp "Title8:54".
+    .replace(/\s\d{1,2}:\d{2}\s*$/, '')
+    // Coursera: "Title•4 minutes" bullet separator + duration.
+    .replace(/[•·]\s*\d{1,3}(?::\d{2}|\s*(?:min|mins|minutes|hrs?|hours?))\s*$/i, '')
+    // Udemy: trailing glued word+digits already handled; strip any trailing
+    // run of digits:minutes without whitespace directly after a word.
+    .replace(/([a-z)])\d{1,2}:\d{2}\s*$/i, '$1')
     .trim()
     .slice(0, 160);
 }
