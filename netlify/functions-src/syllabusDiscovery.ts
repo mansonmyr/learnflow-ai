@@ -123,22 +123,22 @@ export type ColumnRole =
 
 const COLUMN_ROLE_PATTERNS: { role: ColumnRole; re: RegExp }[] = [
   { role: 'group', re: /^(week|module|unit|chapter|section|part|module\s*#|wk)\b/i },
-  { role: 'date', re: /^(date|due\s*date|deadline|due|dates)\b/i },
+  { role: 'date', re: /^(date|dates)\b/i },
   { role: 'day', re: /^(day|mon|tue|wed|thu|fri|sat|sun)\b/i },
   { role: 'time', re: /^(time|start|end|hours?\s*(of|per)|slot)\b/i },
   { role: 'duration', re: /^(duration|length|min(?:ute)?s?|hrs?|hours?)\b/i },
-  { role: 'lesson', re: /^(lecture|lesson|session|class|video|tutorial|lab)\b/i },
-  { role: 'topic', re: /^(topic|subject|title|content|theme|name)\b/i },
-  { role: 'activity', re: /^(activity|task|work|exercise)\b/i },
-  { role: 'reading', re: /^(reading|readings|textbook|book)\b/i },
-  { role: 'resource', re: /^(resource|materials?|slides|handout|download|files?)\b/i },
-  { role: 'assignment', re: /^(assignment|homework|problem\s*set|ps\d*|project)\b/i },
-  { role: 'assessment', re: /^(assessment|weight|grading|grade|marks?)\b/i },
-  { role: 'quiz', re: /^(quiz|test)\b/i },
-  { role: 'exam', re: /^(exam|midterm|final)\b/i },
-  { role: 'instructor', re: /^(instructor|teacher|lecturer|speaker|presenter)\b/i },
-  { role: 'description', re: /^(description|summary|details?|overview|notes\b)/i },
-  { role: 'notes', re: /^(notes?|comments?|remarks?)\b/i },
+  { role: 'lesson', re: /\b(lecture|lesson|session|class|video|tutorial|lab)\b/i },
+  { role: 'topic', re: /\b(topic|subject|title|content|theme|name|component)\b/i },
+  { role: 'activity', re: /\b(activity|task|work|exercise)\b/i },
+  { role: 'reading', re: /\b(reading|readings|textbook|book)\b/i },
+  { role: 'resource', re: /\b(resource|materials?|slides|handout|download|files?)\b/i },
+  { role: 'assignment', re: /\b(assignment|homework|problem\s*set|ps\d*|project|due\s*date|deadline|due)\b/i },
+  { role: 'assessment', re: /\b(assessment|weight|grading|grade|marks?)\b/i },
+  { role: 'quiz', re: /\b(quiz|test)\b/i },
+  { role: 'exam', re: /\b(exam|midterm|final)\b/i },
+  { role: 'instructor', re: /\b(instructor|teacher|lecturer|speaker|presenter)\b/i },
+  { role: 'description', re: /\b(description|summary|details?|overview)\b/i },
+  { role: 'notes', re: /\b(notes?|comments?|remarks?)\b/i },
 ];
 
 /** Classify one header cell text into a column role. */
@@ -229,16 +229,21 @@ function tableToStructure(
   seen: Set<string>,
 ): void {
   const groupIdx = table.roles.findIndex((r) => r === 'group');
+  // Grading/assessment tables populate grading metadata, not modules (§6.4):
+  // an assessment/weight column with no group column and no other schedule
+  // signal is a grading breakdown.
+  const isGradingTable = !table.roles.includes('group') && table.roles.includes('assessment');
   const lessonIdxs: number[] = [];
   const metaIdxs: { idx: number; role: ColumnRole }[] = [];
   table.roles.forEach((role, idx) => {
-    if (['lesson', 'topic', 'activity', 'assignment', 'assessment', 'quiz', 'exam', 'reading', 'resource'].includes(role)) {
+    if (isGradingTable) return; // nothing in a grading table becomes a lesson
+    if (['lesson', 'topic', 'activity', 'assignment', 'quiz', 'exam', 'reading', 'resource'].includes(role)) {
       lessonIdxs.push(idx);
     } else if (['date', 'time', 'duration', 'description', 'notes', 'instructor'].includes(role)) {
       metaIdxs.push({ idx, role });
     }
   });
-  if (lessonIdxs.length === 0) return;
+  if (lessonIdxs.length === 0 && !isGradingTable) return;
 
   const durationFromRow = (row: string[]): number | null => {
     for (const { idx, role } of metaIdxs) {
@@ -254,13 +259,8 @@ function tableToStructure(
     return null;
   };
 
-  // Grading/assessment tables populate nothing here — the caller decides
-  // whether to surface them as assessment metadata (§6.4). A grading table
-  // has an assessment/weight column and no group column.
-  const isGradingTable = !table.roles.includes('group') &&
-    table.roles.includes('assessment') &&
-    lessonIdxs.length === 1;
-
+  // If it uses dates without an explicit week column, lessons stay orphans —
+  // grouping is never invented (§6.3).
   let lastGroup = '';
   let currentModule: ExtractedModule | null = null;
 
@@ -330,11 +330,13 @@ export function extractHtmlTables(html: string): NormalisedTable[] {
         const colspan = Number(attrs.match(/colspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
         const rowspan = Number(attrs.match(/rowspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
         const text = decodeEntities(cm[2].replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
-        while (grid[rowIndex]?.[col] !== undefined && grid[rowIndex]?.[col] !== null) col += 1;
+        while (grid[rowIndex]?.[col] !== undefined) col += 1; // skip occupied + rowspan continuations
         for (let r = 0; r < rowspan; r++) {
           for (let c = 0; c < colspan; c++) {
             grid[rowIndex + r] ??= [];
-            grid[rowIndex + r][col + c] = r === 0 ? text : null; // continuation cells stay empty
+            // The originating cell gets the text; continuation cells below
+            // (rowspan) become occupied-but-empty so later cells skip them.
+            grid[rowIndex + r][col + c] = r === 0 ? text : '';
           }
         }
         rowCells.push(text);

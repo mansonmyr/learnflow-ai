@@ -349,11 +349,11 @@ export function extractCourseMetadata(
   }
 
   // ---- Channel 4: grading tables (§6.4: assessment tables populate metadata, not modules)
-  channels.push('table');
   for (const table of tables) {
     const grading = gradingFromTable(table);
     if (grading && !result.gradingPolicy?.value) {
       result.gradingPolicy = { ...grading, sourceUrl };
+      if (!channels.includes('table')) channels.push('table');
     }
   }
 
