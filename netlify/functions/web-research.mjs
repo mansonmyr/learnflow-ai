@@ -1,9 +1,9 @@
-// netlify/functions-src/web-research.mts
+// web-research.mts
 import { getAppCheck as getAppCheck2 } from "firebase-admin/app-check";
 import { getAuth as getAuth2 } from "firebase-admin/auth";
 import { initializeApp as initializeApp2, cert as cert2, getApps as getApps2 } from "firebase-admin/app";
 
-// netlify/functions-src/read-course-page.mts
+// read-course-page.mts
 import {
   initializeApp,
   cert,
@@ -12,7 +12,7 @@ import {
 import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 
-// netlify/functions-src/githubCourseAdapter.ts
+// githubCourseAdapter.ts
 async function fetchRepoInfo(owner, repo, fetchFn = fetch) {
   const data = await fetchViaGitHubRest(
     `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
@@ -108,7 +108,7 @@ async function fetchViaGitHubRestRaw(path, fetchFn = fetch) {
   return res.text();
 }
 
-// netlify/functions-src/providerConnectors.ts
+// providerConnectors.ts
 function emptyUnifiedMetadata(url) {
   return {
     title: { value: null, provenance: "unverified" },
@@ -394,7 +394,11 @@ var COURSERA_ADAPTER = {
     // Catalog endpoints respond publicly, but they are NOT documented as an
     // authorised Developer Program API; data use needs the agreement.
     officialApi: "approval_required",
-    publicPageReader: "manual_import_only"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: "https://dev.coursera.com/",
   apiRequirements: "The Catalog API (api.coursera.org) responds publicly. Formal data-use authorisation \u2014 including AI processing and redistribution \u2014 requires enrolment in the Coursera Developer Program (building.coursera.org/developer-program/agreement) and acceptance of its terms. Coursera Business/Campus/Government APIs are organisation-scoped and do NOT grant marketplace catalogue rights.",
@@ -444,10 +448,14 @@ var FUTURELEARN_ADAPTER = {
   parseCourseId: (url) => url.pathname.match(/^\/courses\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: "approval_required",
-    publicPageReader: "manual_import_only"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: null,
-  apiRequirements: "FutureLearn does not publish a public catalogue API for third parties. Automated page retrieval is disabled pending explicit authorisation; learners retain link saving, paste and manual entry.",
+  apiRequirements: "FutureLearn does not publish a public catalogue API for third parties. OWNER DECISION (2026-12-03): automated page retrieval via Firecrawl is permitted by the product owner; earlier restriction lifted.",
   availableFields: null,
   dataUseRestrictions: "FutureLearn terms restrict automated access. Manual workflows remain fully available."
 };
@@ -461,7 +469,11 @@ var UDEMY_ADAPTER = {
     // udemy.com/developers/affiliate/ — page now 403s). No verified
     // operational marketplace API route exists for third parties today.
     officialApi: "approval_required",
-    publicPageReader: "manual_import_only"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: "https://www.udemy.com/developers/affiliate/",
   apiRequirements: "The legacy Affiliate API v2 is discontinued (since 1 January 2025). Udemy Business APIs cover only an organisation's own account content and do NOT grant consumer-marketplace catalogue access. An operational, authorised marketplace route must be verified through Udemy's partner programme before any automatic import.",
@@ -475,10 +487,11 @@ var EDX_ADAPTER = {
   parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: "approval_required",
-    // Phase 5A: automated page retrieval is blocked pending explicit
-    // authorisation review. Learners retain link saving, paste and manual
-    // entry workflows.
-    publicPageReader: "page_reader_requires_review"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: "https://docs.edx.org/",
   apiRequirements: "edX catalogue/discovery APIs require partner credentials (HTTP 403 observed without them). Public page reading remains permitted.",
@@ -526,7 +539,7 @@ var PROVIDER_ADAPTERS = [
   OPENEDX_ADAPTER
 ];
 
-// netlify/functions-src/read-course-page.mts
+// read-course-page.mts
 var READER_CACHE_TTL_MS = 10 * 60 * 1e3;
 var RATE_LIMIT_WINDOW_MS = 60 * 60 * 1e3;
 var PRIVATE_HOSTNAMES = [
@@ -570,7 +583,7 @@ function isPrivateAddress(hostname) {
   return false;
 }
 
-// netlify/functions-src/web-research.mts
+// web-research.mts
 function env(name) {
   return process.env[name];
 }
