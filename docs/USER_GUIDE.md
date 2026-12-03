@@ -41,7 +41,7 @@ Manual entry works without AI or a page-reading service. Use it when a provider 
 ### B. Paste syllabus text
 
 1. Choose **Paste syllabus text**.
-2. Paste a syllabus or course outline that you are authorised to process.
+2. Paste the syllabus or course outline you want to turn into a learning plan.
 3. Select **Continue to review**.
 4. Check the parsed course details and task structure.
 5. Correct titles, module ordering and estimates before confirming.
@@ -78,7 +78,7 @@ Screenshot OCR uses Tesseract.js in the browser. The selected images are not upl
 3. Start retrieval and read the result status.
 4. Where page metadata or a syllabus outline is returned, inspect the proposed title, description, provider, module and lesson headings.
 5. Use the outline import action only after checking that the extracted headings match the course.
-6. If the page cannot be read or the data-use permission is unavailable, save the URL as a reference and enter your own course details or paste an authorised outline.
+6. If the page cannot be read or returns incomplete information, save the URL as a reference and enter the missing course details manually.
 
 The reader extracts course-page information that is available to the integration; it does not import full lesson videos. Auto-fill depends on what information the course page makes available. Do not submit content to AI unless you have the right to do so. The provider-specific integration comparison is in the top-level README.
 
@@ -251,8 +251,8 @@ When a focus record cannot be confirmed by Firestore, LearnFlow retains it in a 
 | Situation | What to check |
 |---|---|
 | Cannot sign in | Check email/password, Google sign-in availability and the configured Firebase authorised domain. |
-| Course page does not auto-fill | The page may require sign-in, block automated requests, expose no syllabus headings or be unavailable to the reader. Save the URL as a reference and enter details manually. |
-| AI structuring is unavailable | Check consent, source permissions, Firebase AI Logic/App Check configuration and model quota. Continue with manual parsing/editing. |
+| Course page does not auto-fill | The page may require sign-in, expose only basic course information or be temporarily unavailable. Save the URL as a reference and enter details manually. |
+| AI structuring is unavailable | Check the AI consent step, Firebase AI Logic/App Check configuration and model quota. Continue with manual parsing/editing. |
 | PDF text is missing | Check whether it is scanned, password-protected, damaged, oversized or beyond page/OCR limits. Scanned pages need OCR and can contain recognition errors. |
 | Screenshot text is inaccurate | Use clearer images, rotate/reorder them and correct the recognised text manually. |
 | Tasks do not appear in the timetable | Enter a positive duration estimate, select the course and ensure availability exists within the planning horizon. |
@@ -281,8 +281,8 @@ Ask permission before capturing a screenshot or quotation. Hide the learner's em
 - Some course pages may not expose a complete syllabus, so review the imported outline before saving.
 - A successful live Gemini request in the release environment has not been verified. AI may be unavailable due to setup or quota.
 - Microsoft Learn official API access needs Entra application credentials.
-- Coursera catalogue data-use permissions remain unverified and AI processing is gated.
-- The page reader does not retrieve restricted or sign-in-only lesson content.
+- Coursera auto-fill depends on the catalogue information available to the connector.
+- The page reader imports course-page information and outline details, not full lesson videos.
 - The PWA does not provide native-app capabilities or guaranteed background execution.
 - Calendar export is one-way.
 - OCR results need human review, especially on low-resolution or dense pages.
