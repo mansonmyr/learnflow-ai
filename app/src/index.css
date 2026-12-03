@@ -286,6 +286,8 @@ a { color: var(--primary); }
 
 .page-header {
   margin-bottom: 1.25rem;
+  /* Emails as the firstName fallback are one unbroken token — never overflow. */
+  overflow-wrap: anywhere;
 }
 
 .page-header p {

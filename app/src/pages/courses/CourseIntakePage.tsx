@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
-import type { PdfExtractionResult, PdfFailureReason } from '../../domain/pdfExtraction';
+import { PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult, type PdfFailureReason } from '../../domain/pdfExtraction';
 import { importPdfWithOcrRecovery } from '../../domain/pdfOcr';
 import { importGitHubRepository } from '../../domain/githubImporter';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
@@ -214,7 +214,7 @@ export default function CourseIntakePage() {
           <h2>Import a PDF outline</h2>
           <p className="muted">
             The file stays on your device — text is extracted locally in the browser and the
-            PDF is never uploaded. Selectable-text PDFs up to 15 MB and 100 pages.
+            PDF is never uploaded. Selectable-text PDFs up to {Math.round(PDF_MAX_BYTES / (1024 * 1024))} MB and {PDF_MAX_PAGES} pages.
           </p>
           <label className="file-drop">
             <input
