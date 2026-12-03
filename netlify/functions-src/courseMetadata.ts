@@ -119,7 +119,7 @@ function extractLabeledMarkdown(md: string, sourceUrl: string): LabelMatch[] {
     ];
     for (const re of patterns) {
       const m = line.match(re);
-      if (!m) continue;
+      if (!m || m[2] === undefined) continue;
       const label = m[1].trim();
       const value = m[2].replace(/\*\*/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim();
       if (!label || !value || value.length < 1 || value.length > 300) continue;
