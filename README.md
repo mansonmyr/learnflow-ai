@@ -187,23 +187,7 @@ Fill in the required VITE_FIREBASE_* values in app/.env using the Firebase web a
 
 Firestore emulator rule tests are available through the configured test and emulator scripts. Some live integration tests call third-party endpoints and should only be run intentionally; they are not required for routine local development.
 
-## 7. Netlify deployment configuration
-
-The repository's netlify.toml sets the application base directory to app, uses npm run build, publishes app/dist and points Functions at netlify/functions. The build copies the Tesseract worker, core and English language assets into the public deployment output.
-
-Configure Firebase web-app values as Netlify build environment variables. For the server-side reader, configure the Firebase service-account fields:
-
-- FIREBASE_SERVICE_ACCOUNT_PROJECT_ID
-- FIREBASE_SERVICE_ACCOUNT_CLIENT_EMAIL
-- FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY
-
-For page extraction, FIRECRAWL_API_KEY or FIRECRAWL_API_URL may be configured. LLM_SCRAPER_API_KEY is optional and should only be enabled for sources whose content may be processed by that service. Microsoft Learn API retrieval requires MSLEARN_TENANT_ID, MSLEARN_CLIENT_ID and MSLEARN_CLIENT_SECRET.
-
-Keep all server credentials in Netlify's server-side environment. Never use a VITE_ prefix for secrets. Production App Check requires the production provider/site-key configuration for the deployed domain. Test the deployed OCR assets and protected Netlify Function from the actual deployment before claiming deployment acceptance.
-
-A production deployment URL is intentionally not hard-coded here. Add it only after the live site has been deployed and tested.
-
-## 8. Privacy, safety and limitations
+## 7. Privacy, safety and limitations
 
 - Course and learner records are account-scoped in Firestore. Do not share login credentials or upload real learner information into test evidence.
 - Local PDF and screenshot OCR does not upload the source file. A learner may separately choose to submit extracted text to the optional AI structuring step; that action must be consented to and the learner must have rights to process the material.
@@ -217,7 +201,7 @@ A production deployment URL is intentionally not hard-coded here. Add it only af
 - PWA support does not mean native app distribution or guaranteed background execution.
 - PDF extraction declares a 15 MB file limit and a 200-page engine limit; scanned-page OCR is capped at 30 pages per run. Some intake copy may display a different page count and should be aligned before release.
 
-## 9. Project documentation
+## 8. Project documentation
 
 - [User guide](docs/USER_GUIDE.md): step-by-step instructions for using LearnFlow.
 - [Product requirements](https://github.com/mansonmyr/learnflow-ai/blob/docs/hackathon-readme-user-guide/docs/PRD.md): target users, product goals and acceptance criteria.
@@ -226,7 +210,7 @@ A production deployment URL is intentionally not hard-coded here. Add it only af
 
 The supporting product and technical documents are maintained on the documentation branch.
 
-## 10. Third-party acknowledgements
+## 9. Third-party acknowledgements
 
 LearnFlow uses and acknowledges the work and services of the following projects and providers:
 
