@@ -65,6 +65,8 @@ export type ScraperExtractionResult = {
     openGraph: Record<string, string>;
     statusCode: number | null;
   };
+  /** Typed failure detail (5E.1 §3.1/§3.4) — present on every failure. */
+  errorInfo?: FirecrawlErrorInfo;
   error?: string;
 };
 
@@ -116,11 +118,214 @@ export function extractMarkdownOutline(markdown: string): {
 }
 
 /**
+ * Phase 5E.1 §1.4: a response is processable when it carries meaningful
+ * content of ANY kind — title/description metadata, substantive Markdown,
+ * HTML, or structured learning content. A timetable-only page with no
+ * meta description is still valid input to the extraction pipeline.
+ */
+export function firecrawlResultProcessable(result: ScraperExtractionResult): boolean {
+  if (!result.ok) return false;
+  if (result.title || result.description) return true;
+  if ((result.markdown?.length ?? 0) >= 200) return true;
+  if ((result.html?.length ?? 0) >= 200) return true;
+  if ((result.modules?.length ?? 0) > 0 || (result.lessons?.length ?? 0) > 0) return true;
+  if ((result.headings?.length ?? 0) > 0) return true;
+  return false;
+}
+
+// ------------------------------------------------- typed failures (5E.1 §3.1/§3.4)
+
+/** Failure taxonomy for Firecrawl retrieval — never a generic string. */
+export type FirecrawlFailureKind =
+  | 'rate_limited' // Firecrawl itself returned 429
+  | 'concurrency' // provider concurrency saturation (429 w/ concurrency code)
+  | 'payment_required' // 402 credit/plan exhaustion
+  | 'auth_failed' // 401/403 from Firecrawl
+  | 'target_forbidden' // target website HTTP 403 (inside a 200 response)
+  | 'target_not_found' // target website HTTP 404
+  | 'server_error' // Firecrawl 5xx
+  | 'network_error'
+  | 'timeout'
+  | 'invalid_response'
+  | 'empty_extraction';
+
+export interface FirecrawlErrorInfo {
+  kind: FirecrawlFailureKind;
+  /** HTTP status from Firecrawl itself (not the target page). */
+  httpStatus: number | null;
+  /** Firecrawl error code from the response body, when returned. */
+  code: string | null;
+  message: string;
+  /** Retry-After header value: seconds or HTTP-date, normalised to ms. */
+  retryAfterMs: number | null;
+  /** Firecrawl request id when present. */
+  requestId: string | null;
+  targetUrl: string;
+  /** Transient failures are retry candidates; permanent ones are not. */
+  transient: boolean;
+  /** Actual HTTP-date/seconds string as received (for reporting). */
+  retryAfterRaw: string | null;
+}
+
+/** Read Retry-After: supports seconds and HTTP-date (§3.2.2). */
+export function parseRetryAfter(value: string | null | undefined): { ms: number; raw: string } | null {
+  if (!value) return null;
+  const raw = value.trim();
+  if (/^\d+$/.test(raw)) return { ms: Number(raw) * 1000, raw };
+  const asDate = Date.parse(raw);
+  if (!Number.isNaN(asDate)) {
+    const ms = asDate - Date.now();
+    return { ms: Math.max(0, ms), raw };
+  }
+  return null;
+}
+
+function classifyFailure(
+  status: number | null,
+  bodyCode: string | null,
+  targetUrl: string,
+  retryAfter: { ms: number; raw: string } | null,
+  message: string,
+): FirecrawlErrorInfo {
+  let kind: FirecrawlFailureKind;
+  let transient = false;
+  if (status === 429) {
+    // Firecrawl signals concurrency saturation distinctly in its body code.
+    kind = bodyCode && /concurr/i.test(bodyCode) ? 'concurrency' : 'rate_limited';
+    transient = true;
+  } else if (status === 402) {
+    kind = 'payment_required';
+  } else if (status === 401 || status === 403) {
+    kind = 'auth_failed';
+  } else if (status !== null && status >= 500) {
+    kind = 'server_error';
+    transient = true;
+  } else if (status !== null) {
+    kind = 'invalid_response';
+  } else {
+    kind = 'network_error';
+    transient = true;
+  }
+  return {
+    kind,
+    httpStatus: status,
+    code: bodyCode,
+    message,
+    retryAfterMs: retryAfter?.ms ?? null,
+    retryAfterRaw: retryAfter?.raw ?? null,
+    requestId: null,
+    targetUrl,
+    transient,
+  };
+}
+
+/** Per-instance Firecrawl usage accounting (§4). In-memory, per-instance —
+ *  NOT a global counter across Netlify instances (documented limitation). */
+const firecrawlUsage = {
+  invocations: 0,
+  successes: 0,
+  failures: 0,
+  retries: 0,
+  documentsReturned: 0,
+  estimatedCredits: 0,
+};
+
+export interface FirecrawlUsage {
+  invocations: number;
+  successes: number;
+  failures: number;
+  retries: number;
+  documentsReturned: number;
+  /** ESTIMATE only: v2 responses frequently omit creditsUsed (null) — this
+   *  is documentsReturned, NOT an authoritative billing figure. */
+  estimatedCredits: number;
+  creditsReportedByProvider: number | null;
+  scope: 'per_function_instance';
+}
+
+let lastProviderReportedCredits: number | null = null;
+
+export function firecrawlUsageSnapshot(): FirecrawlUsage {
+  return {
+    ...firecrawlUsage,
+    creditsReportedByProvider: lastProviderReportedCredits,
+    scope: 'per_function_instance',
+  };
+}
+
+/** Reset for tests. */
+export function resetFirecrawlUsageForTest(): void {
+  firecrawlUsage.invocations = 0;
+  firecrawlUsage.successes = 0;
+  firecrawlUsage.failures = 0;
+  firecrawlUsage.retries = 0;
+  firecrawlUsage.documentsReturned = 0;
+  firecrawlUsage.estimatedCredits = 0;
+}
+
+// ------------------------------------------------- scheduler (5E.1 §3.3)
+
+/**
+ * Per-instance Firecrawl request scheduler. Bounds rate and concurrency for
+ * one intake operation. Netlify instances are independent processes — this
+ * is NOT a global team-wide limit; provider-directed Retry-After handling
+ * (below) covers cross-instance bursts. Defaults are conservative and
+ * configurable via FIRECRAWL_MAX_RPM / FIRECRAWL_MAX_CONCURRENCY env vars
+ * (Free plan documents 10 req/min & 2 concurrent browsers — not assumed
+ * universal).
+ */
+const schedulerState = {
+  timestamps: [] as number[],
+  inFlight: 0,
+  maxRpm: Number(env('FIRECRAWL_MAX_RPM')) || 10,
+  maxConcurrency: Number(env('FIRECRAWL_MAX_CONCURRENCY')) || 2,
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function acquireSchedulerSlot(): Promise<void> {
+  // Concurrency gate.
+  while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
+    await sleep(120);
+  }
+  schedulerState.inFlight += 1;
+  // Rate gate: keep only the last 60s of request timestamps.
+  const now = Date.now();
+  schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 60_000);
+  if (schedulerState.timestamps.length >= schedulerState.maxRpm) {
+    const waitMs = 60_000 - (now - schedulerState.timestamps[0]) + 25;
+    if (waitMs > 0) await sleep(waitMs);
+  }
+  schedulerState.timestamps.push(Date.now());
+}
+
+function releaseSchedulerSlot(): void {
+  schedulerState.inFlight = Math.max(0, schedulerState.inFlight - 1);
+}
+
+/** Shared in-flight dedup: identical URLs across concurrent operations share
+ *  one scrape within this instance (§3.3). Bounded defensively. */
+const inFlightScrapes = new Map<string, Promise<ScraperExtractionResult>>();
+const scrapeCache = new Map<string, { result: ScraperExtractionResult; at: number }>();
+const SCRAPE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export function pendingScrapeCountForTest(): number {
+  return inFlightScrapes.size;
+}
+
+function resetScrapeCacheForTest(): void {
+  scrapeCache.clear();
+}
+
+/**
  * Primary web extraction adapter: Firecrawl v2 scrape (POST /v2/scrape).
  * Phase 5E §2: every eligible URL-intake request goes through Firecrawl
  * first; the request keeps navigation/tables (onlyMainContent: false) so
  * syllabus discovery can find linked course pages. Bounded single-page
  * extraction; never crawls entire sites.
+ *
+ * Phase 5E.1 §3: scheduler-gated, Retry-After-aware bounded retry (max 2),
+ * typed failure info on every non-ok result, dedup + short-lived cache.
  */
 export async function extractWithFirecrawl(
   targetUrl: string,
@@ -141,9 +346,44 @@ export async function extractWithFirecrawl(
       hasStructuredData: false,
       modules: [],
       lessons: [],
+      errorInfo: {
+        kind: 'invalid_response',
+        httpStatus: null,
+        code: null,
+        message: 'Firecrawl is not configured (FIRECRAWL_API_KEY / FIRECRAWL_API_URL).',
+        retryAfterMs: null,
+        retryAfterRaw: null,
+        requestId: null,
+        targetUrl,
+        transient: false,
+      },
     };
   }
 
+  // Cache + dedup: a repeated URL within the TTL returns the cached success
+  // without a new provider request (§3.3).
+  const cacheKey = targetUrl.replace(/\/$/, '');
+  const cached = scrapeCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < SCRAPE_CACHE_TTL_MS && cached.result.ok) {
+    return cached.result;
+  }
+  const inFlight = inFlightScrapes.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const run = scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, 2);
+  inFlightScrapes.set(cacheKey, run);
+  const settled = await run.finally(() => inFlightScrapes.delete(cacheKey));
+  if (settled.ok) scrapeCache.set(cacheKey, { result: settled, at: Date.now() });
+  return settled;
+}
+
+async function scrapeWithRetry(
+  targetUrl: string,
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  apiKey: string | undefined,
+  maxAttempts: number,
+): Promise<ScraperExtractionResult> {
   const endpoint = `${baseUrl.replace(/\/$/, '')}/v2/scrape`;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -152,33 +392,62 @@ export async function extractWithFirecrawl(
     headers.Authorization = `Bearer ${apiKey}`;
   }
 
-  try {
-    const response = await fetchFn(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        url: targetUrl,
-        formats: ['markdown', 'html', 'links'],
-        onlyMainContent: false,
-        timeout: 15_000,
-      }),
-      signal: AbortSignal.timeout(20_000),
-    });
+  // Total wall-clock budget for THIS URL, including retries: the Netlify
+  // function budget is ~10s of usable time; leaving 4s for the rest of the
+  // pipeline. Retry-After waits beyond this budget surface as rate_limited.
+  const deadline = Date.now() + 16_000;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await acquireSchedulerSlot();
+    firecrawlUsage.invocations += 1;
+    let response: Response;
+    try {
+      response = await fetchFn(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          url: targetUrl,
+          formats: ['markdown', 'html', 'links'],
+          onlyMainContent: false,
+          timeout: 15_000,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (err) {
+      releaseSchedulerSlot();
+      firecrawlUsage.failures += 1;
+      const msg = err instanceof Error ? err.message : String(err);
+      const info = classifyFailure(null, null, targetUrl, null, msg);
+      if (msg === 'timeout' || /timeout|abort/i.test(msg)) info.kind = 'timeout';
+      return failureResult(info);
+    }
+    releaseSchedulerSlot();
 
     if (!response.ok) {
-      return {
-        used: 'firecrawl',
-        configured: true,
-        ok: false,
-        title: null,
-        description: null,
-        provider: null,
-        language: null,
-        hasStructuredData: false,
-        modules: [],
-        lessons: [],
-        error: `Firecrawl returned HTTP ${response.status}`,
-      };
+      const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
+      const bodyCode = await readErrorBodyCode(response);
+      firecrawlUsage.failures += 1;
+      const info = classifyFailure(
+        response.status,
+        bodyCode,
+        targetUrl,
+        retryAfter,
+        `Firecrawl returned HTTP ${response.status}${bodyCode ? ` (${bodyCode})` : ''}`,
+      );
+      // §3.2: honour Retry-After when it fits the remaining budget; retry
+      // only transient failures; never request while told to wait.
+      if (info.transient && attempt < maxAttempts) {
+        const waitMs = retryAfter?.ms ?? exponentialBackoffMs(attempt);
+        if (Date.now() + waitMs <= deadline) {
+          if (retryAfter) await sleep(waitMs);
+          else await sleep(exponentialBackoffMs(attempt));
+          firecrawlUsage.retries += 1;
+          continue;
+        }
+        // Cannot wait long enough: surface structured rate_limited info.
+        return failureResult(info);
+      }
+      return failureResult(info);
     }
 
     const payload = (await response.json()) as {
@@ -206,6 +475,7 @@ export async function extractWithFirecrawl(
     };
 
     if (!payload.success || !payload.data) {
+      firecrawlUsage.failures += 1;
       return {
         used: 'firecrawl',
         configured: true,
@@ -218,8 +488,17 @@ export async function extractWithFirecrawl(
         modules: [],
         lessons: [],
         error: 'Firecrawl returned no data',
+        errorInfo: classifyFailure(response.status, null, targetUrl, null, 'Firecrawl returned no data'),
       };
     }
+
+    firecrawlUsage.successes += 1;
+    firecrawlUsage.documentsReturned += 1;
+    // §4: credits are ESTIMATES. When the provider reports creditsUsed we
+    // record it; when absent we estimate 1 credit/page (scrape base cost)
+    // and mark it estimated — never fabricated as authoritative.
+    firecrawlUsage.estimatedCredits += payload.creditsUsed ?? 1;
+    lastProviderReportedCredits = payload.creditsUsed ?? null;
 
     const md = payload.data.markdown ?? '';
     const html = payload.data.html ?? '';
@@ -305,21 +584,45 @@ export async function extractWithFirecrawl(
         statusCode: payload.data.metadata?.statusCode ?? null,
       },
     };
-  } catch (err) {
-    return {
-      used: 'firecrawl',
-      configured: true,
-      ok: false,
-      title: null,
-      description: null,
-      provider: null,
-      language: null,
-      hasStructuredData: false,
-      modules: [],
-      lessons: [],
-      error: err instanceof Error ? err.message : 'Firecrawl request failed',
-    };
   }
+  // Defensive: the loop always returns; this satisfies the type checker.
+  return failureResult(
+    classifyFailure(null, null, targetUrl, null, 'Firecrawl retry loop exited unexpectedly'),
+  );
+}
+
+/** Build a failure result carrying the typed error info. */
+function failureResult(info: FirecrawlErrorInfo): ScraperExtractionResult {
+  return {
+    used: 'firecrawl',
+    configured: true,
+    ok: false,
+    title: null,
+    description: null,
+    provider: null,
+    language: null,
+    hasStructuredData: false,
+    modules: [],
+    lessons: [],
+    error: info.message,
+    errorInfo: info,
+  };
+}
+
+/** Extract Firecrawl's error code from an error response body (best effort). */
+async function readErrorBodyCode(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.json()) as { code?: string; error?: string };
+    return typeof body.code === 'string' ? body.code : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Exponential backoff with jitter (§3.2.5): 1s, 2s, … ±25%. */
+function exponentialBackoffMs(attempt: number): number {
+  const base = 1000 * 2 ** (attempt - 1);
+  return Math.round(base * (0.75 + Math.random() * 0.5));
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   SCHEMA_VERSION,
   emptyManualDraft,
   validateCourseDraft,
+  type AdditionalDetectedEntry,
   type CourseDraft,
   type ModuleDraft,
   type TaskDraft,
@@ -54,7 +55,7 @@ type OutlineModules = { title: string; lessons: { title: string; durationMinutes
 
 /** Prefill-only helper: returns `base` when the incoming value is empty,
  *  otherwise keeps what the learner entered (§12: never overwrite edits). */
-function prefillField<T>(
+export function prefillField<T>(
   base: { value: T | null; provenance: string },
   incoming: { value: T | null; provenance: string },
   incomingProvenance: 'source_stated' | 'derived',
@@ -66,7 +67,7 @@ function prefillField<T>(
 
 /** Build module draft objects from a retrieved outline (same mapping the
  *  manual "Import this outline" button uses). */
-function buildOutlineModules(outline: OutlineModules, url: string): ModuleDraft[] {
+export function buildOutlineModules(outline: OutlineModules, url: string): ModuleDraft[] {
   return outline.map((m, i) => ({
     localId: nextLocalId('mod'),
     title: m.title,
@@ -89,73 +90,143 @@ function buildOutlineModules(outline: OutlineModules, url: string): ModuleDraft[
   }));
 }
 
-/** Apply the server's courseMetadata + additionalMetadata to a draft,
- *  prefill-only. Uncertain/absent fields stay untouched. */
-function prefillFromCourseMetadata(
+/** Parse an explicitly stated duration into minutes (§2.2). Supports
+ *  minutes and hours (incl. fractional); week/day spans return null — they
+ *  are course duration, never study minutes. */
+export function parseDurationToMinutes(phrase: string): number | null {
+  const m = phrase.match(/(\d{1,3}(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?)\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return /h/i.test(m[2]) ? Math.round(n * 60) : Math.round(n);
+}
+
+/** Apply the server's courseMetadata + additionalMetadata + the reader's
+ *  top-level metadata to a draft, prefill-only (§2). Uncertain/absent
+ *  fields stay untouched; fields without a form counterpart are preserved
+ *  in additionalDetected. */
+export function prefillFromCourseMetadata(
   d: CourseDraft,
   meta: CourseMetadata | undefined,
   extra: AdditionalMetadataEntry[] | undefined,
   sourceUrl: string,
+  readerTopLevel?: { title: string | null; description: string | null; language: string | null; provider: string | null; institution: string | null },
 ): CourseDraft {
-  if (!meta) return d;
+  if (!meta && !readerTopLevel) return d;
+
+  // §2.3: dates keep their semantics — a course end date never becomes an
+  // assessment deadline.
+  const detected: AdditionalDetectedEntry[] = [];
+  if (meta?.endDate?.value && !d.endDate.value) {
+    detected.push({ label: 'Course end date', value: meta.endDate.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.academicLevel?.value) {
+    detected.push({ label: 'Academic level', value: meta.academicLevel.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.difficulty?.value) {
+    detected.push({ label: 'Difficulty', value: meta.difficulty.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.certificate?.value) {
+    detected.push({ label: 'Certificate', value: meta.certificate.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.credits?.value) {
+    detected.push({ label: 'Credits', value: meta.credits.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.pacing?.value) {
+    detected.push({ label: 'Pacing', value: meta.pacing.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.deliveryMode?.value) {
+    detected.push({ label: 'Delivery mode', value: meta.deliveryMode.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.assessmentSummary?.value) {
+    detected.push({ label: 'Assessment', value: meta.assessmentSummary.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.gradingPolicy?.value) {
+    detected.push({ label: 'Grading policy', value: meta.gradingPolicy.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.requiredTextbooks?.value?.length) {
+    detected.push({ label: 'Required textbooks', value: meta.requiredTextbooks.value.join('; '), provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.courseCode?.value) {
+    detected.push({ label: 'Course code', value: meta.courseCode.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.department?.value) {
+    detected.push({ label: 'Department', value: meta.department.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.subject?.value) {
+    detected.push({ label: 'Subject', value: meta.subject.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.weeksCount?.value) {
+    detected.push({ label: 'Weeks', value: String(meta.weeksCount.value), provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.lastUpdated?.value) {
+    detected.push({ label: 'Last updated', value: meta.lastUpdated.value, provenance: 'source_stated', sourceUrl });
+  }
+  // Instructors and learning objectives have no dedicated draft field —
+  // preserve them rather than dropping them (§2.1).
+  if (meta?.instructors?.value?.length) {
+    detected.push({ label: 'Instructors', value: meta.instructors.value.join('; '), provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.learningObjectives?.value?.length) {
+    detected.push({ label: 'Learning objectives', value: meta.learningObjectives.value.join('; '), provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.keywords?.value?.length) {
+    detected.push({ label: 'Keywords', value: meta.keywords.value.join(', '), provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.canonicalUrl?.value && meta.canonicalUrl.value !== sourceUrl) {
+    detected.push({ label: 'Canonical URL', value: meta.canonicalUrl.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.fee?.value) {
+    detected.push({ label: 'Fee', value: meta.fee.value, provenance: 'source_stated', sourceUrl });
+  }
+  if (meta?.institution?.value) {
+    detected.push({ label: 'Institution', value: meta.institution.value, provenance: 'source_stated', sourceUrl });
+  }
+  // §2.2: weeks are course span — recorded, never converted to minutes.
 
   const updated: CourseDraft = {
     ...d,
-    prerequisites: meta.prerequisites?.value
+    // §2.1: reader TOP-LEVEL metadata first (title/description/language/
+    // provider), then courseMetadata — each prefill-only.
+    title: prefillField(d.title, { value: readerTopLevel?.title ?? null, provenance: 'source_stated' }, 'source_stated'),
+    description: prefillField(d.description, { value: readerTopLevel?.description ?? null, provenance: 'source_stated' }, 'source_stated'),
+    language: prefillField(d.language, { value: readerTopLevel?.language ?? null, provenance: 'source_stated' }, 'source_stated'),
+    provider: prefillField(d.provider, { value: readerTopLevel?.provider ?? meta?.institution?.value ?? null, provenance: 'source_stated' }, 'source_stated'),
+    prerequisites: meta?.prerequisites?.value
       ? prefillField(d.prerequisites, { value: meta.prerequisites.value, provenance: 'source_stated' }, 'source_stated')
       : d.prerequisites,
     estimatedTotalMinutes:
-      meta.totalDuration?.value && meta.totalDuration.value.match(/hour/i)
+      meta?.totalDuration?.value
         ? prefillField(
             d.estimatedTotalMinutes,
-            {
-              value: (() => {
-                const m = meta.totalDuration.value.match(/(\d+(?:\.\d)?)\s*hours?/i);
-                return m ? Math.round(Number(m[1]) * 60) : null;
-              })(),
-              provenance: 'source_stated',
-            },
+            { value: parseDurationToMinutes(meta.totalDuration.value), provenance: 'source_stated' },
             'source_stated',
           )
         : d.estimatedTotalMinutes,
     weeklyWorkloadMinutes:
-      meta.weeklyWorkload?.value && meta.weeklyWorkload.value.match(/hour/i)
+      meta?.weeklyWorkload?.value
         ? prefillField(
             d.weeklyWorkloadMinutes,
-            {
-              value: (() => {
-                const m = meta.weeklyWorkload.value.match(/(\d+(?:\.\d)?)\s*hours?/i);
-                return m ? Math.round(Number(m[1]) * 60) : null;
-              })(),
-              provenance: 'source_stated',
-            },
+            { value: parseDurationToMinutes(meta.weeklyWorkload.value), provenance: 'source_stated' },
             'source_stated',
           )
         : d.weeklyWorkloadMinutes,
-    startDate: meta.startDate?.value
+    startDate: meta?.startDate?.value
       ? prefillField(d.startDate, { value: meta.startDate.value, provenance: 'source_stated' }, 'source_stated')
       : d.startDate,
-    assessmentDeadline: meta.endDate?.value
-      ? prefillField(d.assessmentDeadline, { value: meta.endDate.value, provenance: 'source_stated' }, 'source_stated')
-      : d.assessmentDeadline,
+    // endDate → endDate-equivalent does not exist in the draft schema; the
+    // course end date is preserved in additionalDetected above. Only an
+    // explicitly identified assessment deadline would touch this field —
+    // courseMetadata has none, so assessmentDeadline is never prefilled here.
     // Comprehensive metadata is preserved for the Review stage's
     // "Additional detected information" panel (§4.2/§12).
     additionalDetected: [
+      ...detected,
       ...(extra ?? []).map((e) => ({ label: e.label, value: e.value, provenance: e.provenance, sourceUrl: e.sourceUrl ?? sourceUrl })),
-      ...Object.entries(meta)
-        .filter(([key, v]) => {
-          if (!v || typeof v !== 'object' || !('value' in (v as object))) return false;
-          const fv = (v as { value: unknown }).value;
-          if (fv === null || fv === undefined || (Array.isArray(fv) && fv.length === 0)) return false;
-          return !['description', 'language', 'subject'].includes(key);
-        })
-        .map(([key, v]) => ({
-          label: key,
-          value: String((v as { value: unknown }).value),
-          provenance: (v as { provenance: string }).provenance,
-          sourceUrl,
-        })),
-    ].slice(0, 40),
+    ]
+      // Dedupe by label+value so repeat retrieval never doubles entries.
+      .filter((entry, i, all) => all.findIndex((x) => x.label === entry.label && x.value === entry.value) === i)
+      .slice(0, 40),
   };
   return updated;
 }
@@ -551,7 +622,22 @@ export default function CourseWizardPage() {
                       });
                     }
                     return validateCourseDraft(
-                      prefillFromCourseMetadata(next, m.courseMetadata, m.additionalMetadata, m.url),
+                      prefillFromCourseMetadata(
+                        next,
+                        m.courseMetadata,
+                        m.additionalMetadata,
+                        m.url,
+                        // §2.1: reader top-level metadata (title/description/
+                        // language/provider) is the primary source for the
+                        // identity fields.
+                        {
+                          title: m.title,
+                          description: m.description,
+                          language: m.language,
+                          provider: m.provider,
+                          institution: m.institution,
+                        },
+                      ),
                     );
                   });
                 }

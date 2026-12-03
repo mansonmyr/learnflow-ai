@@ -50,6 +50,13 @@ import {
   extractWithLlmScraper,
 } from './scraperAdapters';
 import type { CourseMetadataResult } from './courseMetadata';
+import type { NormalisedTable, ExtractedStructure } from './syllabusDiscovery';
+import {
+  firecrawlResultProcessable,
+  firecrawlUsageSnapshot,
+  type ScraperExtractionResult,
+  type FirecrawlUsage,
+} from './scraperAdapters';
 import {
   scoreSyllabusLinks,
   extractStructureFromMarkdown,
@@ -163,6 +170,11 @@ export type ReaderResponse = {
       sources: string[];
       pagesRetrieved: number;
       creditsUsed: number | null;
+      /** Per-page provenance: structural vs metadata-only, novelty. (5E.1 §1) */
+      pageSources?: { url: string; structural: boolean; novelFraction: number }[];
+      /** Firecrawl request accounting (5E.1 §4): invocations, retries,
+       *  returned documents, estimated credits — estimates are labelled. */
+      usage?: FirecrawlUsage;
     };
     /** Phase 5E §4: comprehensive metadata (per-field provenance). */
     courseMetadata?: CourseMetadataResult;
@@ -863,25 +875,50 @@ export default async function handler(request: Request): Promise<Response> {
     });
   }
 
-  // 7. Retrieve: Firecrawl-first (v2 scrape: markdown + links + headings),
-  // with syllabus discovery — follow at most one highly-scored same-origin
-  // curriculum link (budget: <=5 pages total, depth 1 extra hop). Falls back
-  // cleanly to the built-in SSRF-hardened GET + HTML/JSON-LD extraction.
+  // 7. Retrieve: Firecrawl-first (v2 scrape: markdown + html + links),
+  // with syllabus discovery — up to 4 highly-scored same-origin curriculum
+  // links (≤5 pages total, depth 1). Falls back cleanly to the built-in
+  // SSRF-hardened GET + HTML/JSON-LD extraction.
   const firecrawlResult = await extractWithFirecrawl(url.toString());
-  if (firecrawlResult.ok && (firecrawlResult.title || firecrawlResult.description)) {
-    const landingStructure = extractStructureFromMarkdown(
-      firecrawlResult.markdown ?? '',
-      firecrawlResult.html,
-    );
+  if (firecrawlResultProcessable(firecrawlResult)) {
+    // Phase 5E.1 §1.1: retain EVERY retrieved page's full content (final
+    // URL, Firecrawl result, markdown, HTML, tables, structure) until all
+    // pages are processed and merged — metadata from linked pages must not
+    // be discarded.
+    interface RetrievedPage {
+      url: string;
+      finalUrl: string;
+      fetch: ScraperExtractionResult;
+      markdown: string;
+      html: string;
+      tables: NormalisedTable[];
+      structure: ExtractedStructure;
+      /** This page contributes structure (modules/lessons), not just metadata. */
+      structural: boolean;
+      /** Novelty fraction vs. everything already retained (dedupe signal). */
+      novelFractionValue: number;
+    }
 
-    // --- Syllabus discovery (Phase 5E §3): score every same-origin link by
-    // anchor text + URL path using the full curriculum vocabulary; retrieve
-    // up to 4 candidates (≤5 pages total including the landing page), stop
-    // early when a candidate yields a real structure. Depth: one hop.
-    const retrievedPages: { url: string; structure: ReturnType<typeof extractStructureFromMarkdown> }[] = [
-      { url: url.toString(), structure: landingStructure },
-    ];
+    const parsePage = (fetch: ScraperExtractionResult, pageUrl: string): RetrievedPage => ({
+      url: pageUrl,
+      finalUrl: fetch.sourceMetadata?.sourceUrl ?? pageUrl,
+      fetch,
+      markdown: fetch.markdown ?? '',
+      html: fetch.html ?? '',
+      tables: extractHtmlTables(fetch.html ?? ''),
+      structure: extractStructureFromMarkdown(fetch.markdown ?? '', fetch.html),
+      structural: false,
+      novelFractionValue: 1,
+    });
+
+    const retrievedPages: RetrievedPage[] = [];
+    const landingPage = parsePage(firecrawlResult, url.toString());
+    landingPage.structural =
+      landingPage.structure.modules.length > 0 || landingPage.structure.orphanLessons.length >= 2;
+    retrievedPages.push(landingPage);
+
     const discoveryNotes: string[] = [];
+    let metadataOnlyPages = 0;
     if ((firecrawlResult.links?.length ?? 0) > 0) {
       const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 6);
       for (const candidate of candidates) {
@@ -890,24 +927,27 @@ export default async function handler(request: Request): Promise<Response> {
         const dest = validateDestination(candidate.url);
         if (!dest.ok) continue;
         const candidateFetch = await extractWithFirecrawl(candidate.url);
-        if (!candidateFetch.ok || !candidateFetch.markdown) continue;
-        const candidateStructure = extractStructureFromMarkdown(
-          candidateFetch.markdown,
-          candidateFetch.html,
-        );
-        if (candidateStructure.modules.length === 0 && candidateStructure.orphanLessons.length < 3) continue;
-        // Dedupe: skip when the candidate page is mostly a duplicate of what
-        // we already have (novel content below 15%).
+        if (!firecrawlResultProcessable(candidateFetch)) continue;
+        const page = parsePage(candidateFetch, candidate.url);
+
+        // Dedupe (§3): a page that is mostly a duplicate of what we already
+        // hold adds nothing to either structure or metadata.
         const existingText = retrievedPages
           .map((p) => p.structure.acceptedLines.join(' '))
           .join(' ');
-        const candidateText = candidateStructure.acceptedLines.join(' ');
-        if (novelFraction(candidateText, existingText) < 0.15) continue;
-        retrievedPages.push({ url: candidate.url, structure: candidateStructure });
-        discoveryNotes.push(`"${candidate.anchorText}" → ${candidate.url}`);
-        // Landing page had real structure AND we have one supplement: the
-        // budget is best spent on distinct sources, keep going until the
-        // page cap or candidate list ends.
+        page.novelFractionValue = novelFraction(page.structure.acceptedLines.join(' '), existingText);
+        if (page.novelFractionValue < 0.15) continue;
+
+        // §1.3: two independent decisions.
+        // - Structural: contributes modules/lessons to the outline.
+        page.structural = page.structure.modules.length > 0 || page.structure.orphanLessons.length >= 2;
+        // - Metadata: any processable candidate page with novel content is
+        // worth keeping even when it has NO module hierarchy (a Syllabus
+        // page with prerequisites/instructors/grading but no schedule).
+        if (!page.structural) metadataOnlyPages += 1;
+
+        retrievedPages.push(page);
+        discoveryNotes.push(`"${candidate.anchorText}" → ${candidate.url}${page.structural ? '' : ' (metadata only)'}`);
         if (retrievedPages.length >= 5) break;
       }
     }
@@ -915,13 +955,20 @@ export default async function handler(request: Request): Promise<Response> {
       ? ` Syllabus pages retrieved: ${discoveryNotes.join('; ')}.`
       : '';
 
-    const merged = mergeStructures(retrievedPages.map((p) => ({ structure: p.structure, sourceUrl: p.url })));
-    // Phase 5E §4: comprehensive metadata from all retrieved pages' content.
-    const allTables = retrievedPages.flatMap((p) => extractHtmlTables(p.structure.acceptedLines.join('\n')));
+    // Structure merge: only structural pages feed the module outline so a
+    // metadata-only page cannot inject junk groups.
+    const merged = mergeStructures(
+      retrievedPages.filter((p) => p.structural).map((p) => ({ structure: p.structure, sourceUrl: p.url })),
+    );
+    // §1.2: pass the ACTUAL per-page raw HTML into extractHtmlTables (the
+    // old code fed it acceptedLines text, which contains no <table> markup),
+    // and aggregate Markdown/HTML/tables from EVERY retained page.
+    const allTables = retrievedPages.flatMap((p) => p.tables);
+    const combinedMarkdown = retrievedPages.map((p) => p.markdown).join('\n\n');
+    const combinedHtml = retrievedPages.map((p) => p.html).join('\n');
     const courseMetadata = extractCourseMetadata(
-      retrievedPages.map((p) => p.structure.acceptedLines.join('\n')).join('\n') ||
-        (firecrawlResult.markdown ?? ''),
-      firecrawlResult.html ?? '',
+      combinedMarkdown || (firecrawlResult.markdown ?? ''),
+      combinedHtml || (firecrawlResult.html ?? ''),
       {
         keywords: firecrawlResult.sourceMetadata?.keywords,
         canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? undefined,
@@ -930,6 +977,12 @@ export default async function handler(request: Request): Promise<Response> {
       allTables,
       url.toString(),
     );
+    // Page-provenance for the report/UI (§12): which pages were used.
+    const pageSources = retrievedPages.map((p) => ({
+      url: p.url,
+      structural: p.structural,
+      novelFraction: Math.round(p.novelFractionValue * 100) / 100,
+    }));
     const moduleTitles = merged.modules.map((m) => m.title);
     const lessonTitles = merged.modules.flatMap((m) => m.lessons.map((l) =>
       l.durationMinutes !== null ? `${l.title} (${l.durationMinutes} min)` : l.title,
@@ -989,6 +1042,8 @@ export default async function handler(request: Request): Promise<Response> {
           })),
           sources: merged.sources,
           pagesRetrieved: retrievedPages.length,
+          pageSources,
+          usage: firecrawlUsageSnapshot(),
           creditsUsed: firecrawlResult.creditsUsed ?? null,
         },
         courseMetadata,
