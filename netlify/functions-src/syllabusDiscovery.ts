@@ -259,6 +259,8 @@ function tableToStructure(
     return null;
   };
 
+  // §8: administrative schedule notes captured separately (not lessons).
+  const scheduleNotes: { groupTitle: string; text: string }[] = [];
   // If it uses dates without an explicit week column, lessons stay orphans —
   // grouping is never invented (§6.3).
   let lastGroup = '';
@@ -295,6 +297,13 @@ function tableToStructure(
       for (const title of lines) {
         if (!title || title.length < 3 || title.length > 160) continue;
         if (!acceptHeading(title)) continue;
+        // §8: administrative fragments about an existing lecture
+        // ("Lecture 1 Finger Ex. handed out") are schedule metadata, not
+        // separate lecture entries.
+        if (LECTURE_LOGISTICS_PATTERN.test(title)) {
+          scheduleNotes.push({ groupTitle, text: title });
+          continue;
+        }
         const key = title.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
@@ -579,6 +588,15 @@ export function extractStructureFromMarkdown(
 
 const LESSON_ITEM_PATTERN =
   /\b(lesson|lecture|unit \d|week \d|session \d|topic \d|activity|reading|video:|quiz|assignment|exercise|tutorial|lab \d|project)\b/i;
+
+/**
+ * §8 MIT reconciliation finding: "Lecture 1 Finger Ex. handed out" and
+ * similar administrative fragments about an EXISTING lecture (no topic
+ * colon) are course logistics, not separate lectures. Used to classify
+ * such lines as schedule metadata, never as lecture entries.
+ */
+export const LECTURE_LOGISTICS_PATTERN =
+  /^Lecture\s*\d+\b[^:]*\b(handed out|due|out|released|collected)\b/i;
 
 const COURSE_TITLE_MARKER = /^(course|syllabus|curriculum|contents?|modules?|lessons?|outline|overview|introduction)$|^welcome\b/i;
 
