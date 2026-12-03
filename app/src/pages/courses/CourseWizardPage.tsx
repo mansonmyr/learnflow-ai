@@ -29,8 +29,8 @@ import { stepIndexForKey, validateAvailabilityWindow } from '../../domain/wizard
 import { parseOutlineText } from '../../domain/courseAutoParser';
 import type { WeeklyAvailabilityWindow } from '../../domain/studyPlanner';
 import { ScreenshotImportStage } from './ScreenshotImportStage';
-import { extractPdfText, PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult } from '../../domain/pdfExtraction';
-import { extractPdfWithOcr } from '../../domain/pdfOcr';
+import { PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult, type PdfFailureReason } from '../../domain/pdfExtraction';
+import { importPdfWithOcrRecovery } from '../../domain/pdfOcr';
 import { checkAiAvailability, extractCourseDraft } from '../../services/courseExtractionService';
 import { AiError } from '../../services/aiErrors';
 import { saveCourse, loadCourse } from '../../services/courseRepository';
@@ -970,29 +970,17 @@ function SourceStage(props: SourceStageProps) {
     setPdfResult(null);
     setBusy(true);
     try {
-      const result = await extractPdfText(file, (p) =>
-        setProgress(
-          p.stage === 'reading'
-            ? 'Reading the PDF…'
-            : `Extracting — page ${p.currentPage} of ${p.totalPages}…`,
-        ),
+      // Phase 5E.1 §5.3: ONE shared pipeline for every PDF entry point —
+      // selectable-text extraction, page-level OCR recovery for mixed
+      // PDFs (§5.1), partial-text preservation (§5.2), ordered merge.
+      ocrCancelRef.current = false;
+      const outcome = await importPdfWithOcrRecovery(
+        file,
+        (message) => setProgress(message),
+        () => ocrCancelRef.current,
       );
-      if (result.ok) {
-        onPdfExtracted(result);
-      } else if (!result.ok && result.reason === 'no_text') {
-        // Scanned PDF: automatic local OCR (§3.4). Cancelable.
-        ocrCancelRef.current = false;
-        setProgress('Scanned PDF detected — recognising pages locally…');
-        const ocr = await extractPdfWithOcr(file, {
-          shouldCancel: () => ocrCancelRef.current,
-          onProgress: (p) =>
-            setProgress(
-              p.stage === 'ocr'
-                ? `${p.message} (${p.ocrPagesDone}/${p.ocrPagesTotal})`
-                : p.message,
-            ),
-        });
-        if (ocr.cancelled) {
+      if (!outcome.ok) {
+        if (outcome.cancelled) {
           setProgress('');
           setPdfResult({
             ok: false,
@@ -1000,29 +988,29 @@ function SourceStage(props: SourceStageProps) {
             reason: 'no_text',
             message: 'OCR cancelled. Paste the syllabus text or enter the course manually.',
           });
-        } else if (ocr.ok && ocr.pageTexts.some((p) => p.text.trim().length > 0)) {
-          const confidenceNote =
-            ocr.averageOcrConfidence !== null
-              ? ` (average OCR confidence ${ocr.averageOcrConfidence}%${ocr.lowConfidenceWords.length > 0 ? `, ${ocr.lowConfidenceWords.length} low-confidence word(s)` : ''})`
-              : '';
-          onPdfExtracted({
-            ok: true,
-            fileName: file.name + confidenceNote,
-            pageTexts: ocr.pageTexts.map((p) => ({ page: p.page, text: p.text })),
-            totalPages: ocr.totalPages,
-          });
         } else {
           setPdfResult({
             ok: false,
             fileName: file.name,
-            reason: 'no_text',
-            message:
-              ocr.error ??
-              'The scanned pages could not be recognised. Paste the syllabus text or enter the course manually.',
+            reason: outcome.reason === 'cancelled' ? 'no_text' : (outcome.reason as PdfFailureReason),
+            message: outcome.message,
           });
         }
       } else {
-        setPdfResult(result);
+        const confidenceNote =
+          outcome.averageOcrConfidence !== null
+            ? ` (average OCR confidence ${outcome.averageOcrConfidence}%${outcome.lowConfidenceWords.length > 0 ? `, ${outcome.lowConfidenceWords.length} low-confidence word(s)` : ''})`
+            : '';
+        const skipNote =
+          outcome.ocrPagesSkipped > 0
+            ? ` — ${outcome.ocrPagesSkipped} scanned page(s) skipped (OCR page limit)`
+            : '';
+        onPdfExtracted({
+          ok: true,
+          fileName: file.name + confidenceNote + skipNote,
+          pageTexts: outcome.pageTexts,
+          totalPages: outcome.totalPages,
+        });
       }
     } catch (error) {
       // Unexpected exception (extraction itself catches its own errors —

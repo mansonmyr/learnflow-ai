@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
-import { extractPdfText, type PdfExtractionResult } from '../../domain/pdfExtraction';
+import type { PdfExtractionResult, PdfFailureReason } from '../../domain/pdfExtraction';
+import { importPdfWithOcrRecovery } from '../../domain/pdfOcr';
 import { importGitHubRepository } from '../../domain/githubImporter';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { ScreenshotImportStage, type ScreenshotImportResult } from './ScreenshotImportStage';
@@ -54,24 +55,36 @@ export default function CourseIntakePage() {
     if (!file) return;
     setPdfBusy(true);
     setPdfResult(null);
-    const result = await extractPdfText(file, (p) =>
-      setPdfProgress(
-        p.stage === 'reading'
-          ? 'Reading the PDF…'
-          : `Extracting text — page ${p.currentPage} of ${p.totalPages}…`,
-      ),
+    // Phase 5E.1 §5.3: unified PDF pipeline — scanned pages in a mixed PDF
+    // get local OCR recovery here too, same as the wizard route.
+    const outcome = await importPdfWithOcrRecovery(file, (message) =>
+      setPdfProgress(message),
     );
-    setPdfResult(result);
     setPdfBusy(false);
-    if (result.ok) {
-      const allText = result.pageTexts.map((p) => p.text).join('\n\n');
+    if (outcome.ok) {
+      setPdfResult({
+        ok: true,
+        fileName: outcome.fileName,
+        pageTexts: outcome.pageTexts,
+        totalPages: outcome.totalPages,
+      });
+      const allText = outcome.pageTexts.map((p) => p.text).join('\n\n');
       sessionStorage.setItem('learnflow-intake-text', allText);
-      sessionStorage.setItem('learnflow-intake-doc-name', result.fileName);
+      sessionStorage.setItem('learnflow-intake-doc-name', outcome.fileName);
       sessionStorage.setItem(
         'learnflow-intake-pages',
-        JSON.stringify(result.pageTexts.map((p) => p.page)),
+        JSON.stringify(outcome.pageTexts.map((p) => p.page)),
       );
       startEditor(new URLSearchParams({ source: 'pdf' }));
+    } else if (outcome.cancelled) {
+      setPdfResult(null);
+    } else {
+      setPdfResult({
+        ok: false,
+        fileName: outcome.fileName,
+        reason: outcome.reason === 'cancelled' ? 'no_text' : (outcome.reason as PdfFailureReason),
+        message: outcome.message,
+      });
     }
   };
 

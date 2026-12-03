@@ -40,6 +40,9 @@ export type PdfExtractionSuccess = {
   fileName: string;
   pageTexts: { page: number; text: string }[];
   totalPages: number;
+  /** 5E.1 §5.1: pages whose selectable text fell below the textfulness
+   *  threshold — OCR candidates. Empty for fully-selectable PDFs. */
+  pagesWithInsufficientText?: number[];
 };
 
 export type PdfExtractionFailure = {
@@ -315,6 +318,9 @@ export async function extractPdfText(
       fileName: file.name,
       pageTexts,
       totalPages: doc.numPages,
+      pagesWithInsufficientText: pageTexts
+        .filter((p) => p.text.trim().length < MIN_CHARS_PER_TEXTFUL_PAGE)
+        .map((p) => p.page),
     };
   } catch (error) {
     return classifyPdfError(error, file.name);

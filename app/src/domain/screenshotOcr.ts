@@ -185,16 +185,29 @@ export async function rotateImage(file: File, quarterTurns: number): Promise<Fil
 export class OcrSession {
   private worker: Worker | null = null;
   private creating: Promise<Worker> | null = null;
+  /** Worker-options override (5E.1 §6 tests: node_modules asset paths).
+   *  Production passes nothing — self-hosted origin paths apply. */
+  private optionsOverride: Record<string, unknown> | undefined;
+
+  constructor(optionsOverride?: Record<string, unknown>) {
+    this.optionsOverride = optionsOverride;
+  }
 
   private async ensureWorker(): Promise<Worker> {
     if (this.worker) return this.worker;
     if (!this.creating) {
       // Self-hosted assets only (Phase 5B): worker/core/lang resolve to the
-      // deployed origin's /tesseract/ directory — never a CDN.
+      // deployed origin's /tesseract/ directory — never a CDN. Tests may
+      // override the paths via the constructor.
+      // An explicit `workerPath: null` in the override removes the browser
+      // path entirely — tesseract.js then uses its Node-native worker
+      // (5E.1 §6 headless tests). Production keeps the self-hosted paths.
+      const opts = { ...tesseractWorkerOptions(), ...this.optionsOverride };
+      if (opts.workerPath === null) delete opts.workerPath;
       this.creating = createWorker(
         TESSERACT_WORKER_OPTIONS.language,
         1, // OEM.LSTM_ONLY — default engine mode
-        tesseractWorkerOptions(),
+        opts,
       );
     }
     this.worker = await this.creating;
@@ -202,12 +215,20 @@ export class OcrSession {
   }
 
   async recognize(
-    file: File,
+    file: File | Buffer,
     onProgress?: (percent: number) => void,
   ): Promise<{ text: string; confidence: number; words: { text: string; confidence: number }[] }> {
     const worker = await this.ensureWorker();
     await worker.setParameters({ preserve_interword_spaces: '1' });
-    const { data } = await worker.recognize(file, {}, { text: true });
+    // Node worker mode (5E.1 §6 tests) takes the raw PNG bytes directly —
+    // it cannot read a Blob-backed File stream.
+    const input = typeof Buffer !== 'undefined' && Buffer.isBuffer(file)
+      ? file
+      : file;
+    // tesseract.js omits block data unless explicitly requested; the Node
+    // worker (tests) needs `blocks: true` or words/confidence stay empty.
+    const wantsBlocks = this.optionsOverride?.workerPath === null;
+    const { data } = await worker.recognize(input, {}, { text: true, blocks: wantsBlocks || undefined });
     if (onProgress) onProgress(100);
     // tesseract.js v7 nests words under blocks -> paragraphs -> lines.
     const words: { text: string; confidence: number }[] = [];
