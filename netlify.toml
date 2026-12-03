@@ -2,7 +2,7 @@
   base = "app"
   command = "npm run build"
   publish = "dist"
-  functions = "app/netlify/functions"
+  functions = "netlify/functions"
 
 [[redirects]]
   from = "/*"
@@ -24,3 +24,9 @@
   [headers.values]
     Content-Type = "application/gzip"
     Cache-Control = "public, max-age=604800"
+
+[dev]
+  command = "npm run dev --prefix app"
+  targetPort = 5173
+  framework = "#custom"
+  autoLaunch = false

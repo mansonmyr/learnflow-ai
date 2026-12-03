@@ -682,6 +682,99 @@ function extractMarkdownOutline(markdown) {
   }
   return { title, description, modules, lessons };
 }
+function firecrawlResultProcessable(result) {
+  if (!result.ok) return false;
+  if (result.title || result.description) return true;
+  if ((result.markdown?.length ?? 0) >= 200) return true;
+  if ((result.html?.length ?? 0) >= 200) return true;
+  if ((result.modules?.length ?? 0) > 0 || (result.lessons?.length ?? 0) > 0) return true;
+  if ((result.headings?.length ?? 0) > 0) return true;
+  return false;
+}
+function parseRetryAfter(value) {
+  if (!value) return null;
+  const raw = value.trim();
+  if (/^\d+$/.test(raw)) return { ms: Number(raw) * 1e3, raw };
+  const asDate = Date.parse(raw);
+  if (!Number.isNaN(asDate)) {
+    const ms = asDate - Date.now();
+    return { ms: Math.max(0, ms), raw };
+  }
+  return null;
+}
+function classifyFailure(status, bodyCode, targetUrl, retryAfter, message) {
+  let kind;
+  let transient = false;
+  if (status === 429) {
+    kind = bodyCode && /concurr/i.test(bodyCode) ? "concurrency" : "rate_limited";
+    transient = true;
+  } else if (status === 402) {
+    kind = "payment_required";
+  } else if (status === 401 || status === 403) {
+    kind = "auth_failed";
+  } else if (status !== null && status >= 500) {
+    kind = "server_error";
+    transient = true;
+  } else if (status !== null) {
+    kind = "invalid_response";
+  } else {
+    kind = "network_error";
+    transient = true;
+  }
+  return {
+    kind,
+    httpStatus: status,
+    code: bodyCode,
+    message,
+    retryAfterMs: retryAfter?.ms ?? null,
+    retryAfterRaw: retryAfter?.raw ?? null,
+    requestId: null,
+    targetUrl,
+    transient
+  };
+}
+var firecrawlUsage = {
+  invocations: 0,
+  successes: 0,
+  failures: 0,
+  retries: 0,
+  documentsReturned: 0,
+  estimatedCredits: 0
+};
+var lastProviderReportedCredits = null;
+function firecrawlUsageSnapshot() {
+  return {
+    ...firecrawlUsage,
+    creditsReportedByProvider: lastProviderReportedCredits,
+    scope: "per_function_instance"
+  };
+}
+var schedulerState = {
+  timestamps: [],
+  inFlight: 0,
+  maxRpm: Number(env("FIRECRAWL_MAX_RPM")) || 10,
+  maxConcurrency: Number(env("FIRECRAWL_MAX_CONCURRENCY")) || 2
+};
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function acquireSchedulerSlot() {
+  while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
+    await sleep(120);
+  }
+  schedulerState.inFlight += 1;
+  const now = Date.now();
+  schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 6e4);
+  if (schedulerState.timestamps.length >= schedulerState.maxRpm) {
+    const waitMs = 6e4 - (now - schedulerState.timestamps[0]) + 25;
+    if (waitMs > 0) await sleep(waitMs);
+  }
+  schedulerState.timestamps.push(Date.now());
+}
+function releaseSchedulerSlot() {
+  schedulerState.inFlight = Math.max(0, schedulerState.inFlight - 1);
+}
+var inFlightScrapes = /* @__PURE__ */ new Map();
+var scrapeCache = /* @__PURE__ */ new Map();
+var SCRAPE_CACHE_TTL_MS = 10 * 60 * 1e3;
 async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
   const apiKey = env("FIRECRAWL_API_KEY");
   const baseUrl = env("FIRECRAWL_API_URL") || (apiKey ? "https://api.firecrawl.dev" : "");
@@ -696,9 +789,34 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
       language: null,
       hasStructuredData: false,
       modules: [],
-      lessons: []
+      lessons: [],
+      errorInfo: {
+        kind: "invalid_response",
+        httpStatus: null,
+        code: null,
+        message: "Firecrawl is not configured (FIRECRAWL_API_KEY / FIRECRAWL_API_URL).",
+        retryAfterMs: null,
+        retryAfterRaw: null,
+        requestId: null,
+        targetUrl,
+        transient: false
+      }
     };
   }
+  const cacheKey2 = targetUrl.replace(/\/$/, "");
+  const cached = scrapeCache.get(cacheKey2);
+  if (cached && Date.now() - cached.at < SCRAPE_CACHE_TTL_MS && cached.result.ok) {
+    return cached.result;
+  }
+  const inFlight = inFlightScrapes.get(cacheKey2);
+  if (inFlight) return inFlight;
+  const run = scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, 2);
+  inFlightScrapes.set(cacheKey2, run);
+  const settled = await run.finally(() => inFlightScrapes.delete(cacheKey2));
+  if (settled.ok) scrapeCache.set(cacheKey2, { result: settled, at: Date.now() });
+  return settled;
+}
+async function scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, maxAttempts) {
   const endpoint = `${baseUrl.replace(/\/$/, "")}/v2/scrape`;
   const headers = {
     "Content-Type": "application/json"
@@ -706,35 +824,58 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
-  try {
-    const response = await fetchFn(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        url: targetUrl,
-        formats: ["markdown", "html", "links"],
-        onlyMainContent: false,
-        timeout: 15e3
-      }),
-      signal: AbortSignal.timeout(2e4)
-    });
+  const deadline = Date.now() + 16e3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await acquireSchedulerSlot();
+    firecrawlUsage.invocations += 1;
+    let response;
+    try {
+      response = await fetchFn(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          url: targetUrl,
+          formats: ["markdown", "html", "links"],
+          onlyMainContent: false,
+          timeout: 15e3
+        }),
+        signal: AbortSignal.timeout(2e4)
+      });
+    } catch (err) {
+      releaseSchedulerSlot();
+      firecrawlUsage.failures += 1;
+      const msg = err instanceof Error ? err.message : String(err);
+      const info = classifyFailure(null, null, targetUrl, null, msg);
+      if (msg === "timeout" || /timeout|abort/i.test(msg)) info.kind = "timeout";
+      return failureResult(info);
+    }
+    releaseSchedulerSlot();
     if (!response.ok) {
-      return {
-        used: "firecrawl",
-        configured: true,
-        ok: false,
-        title: null,
-        description: null,
-        provider: null,
-        language: null,
-        hasStructuredData: false,
-        modules: [],
-        lessons: [],
-        error: `Firecrawl returned HTTP ${response.status}`
-      };
+      const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+      const bodyCode = await readErrorBodyCode(response);
+      firecrawlUsage.failures += 1;
+      const info = classifyFailure(
+        response.status,
+        bodyCode,
+        targetUrl,
+        retryAfter,
+        `Firecrawl returned HTTP ${response.status}${bodyCode ? ` (${bodyCode})` : ""}`
+      );
+      if (info.transient && attempt < maxAttempts) {
+        const waitMs = retryAfter?.ms ?? exponentialBackoffMs(attempt);
+        if (Date.now() + waitMs <= deadline) {
+          if (retryAfter) await sleep(waitMs);
+          else await sleep(exponentialBackoffMs(attempt));
+          firecrawlUsage.retries += 1;
+          continue;
+        }
+        return failureResult(info);
+      }
+      return failureResult(info);
     }
     const payload = await response.json();
     if (!payload.success || !payload.data) {
+      firecrawlUsage.failures += 1;
       return {
         used: "firecrawl",
         configured: true,
@@ -746,9 +887,14 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
         hasStructuredData: false,
         modules: [],
         lessons: [],
-        error: "Firecrawl returned no data"
+        error: "Firecrawl returned no data",
+        errorInfo: classifyFailure(response.status, null, targetUrl, null, "Firecrawl returned no data")
       };
     }
+    firecrawlUsage.successes += 1;
+    firecrawlUsage.documentsReturned += 1;
+    firecrawlUsage.estimatedCredits += payload.creditsUsed ?? 1;
+    lastProviderReportedCredits = payload.creditsUsed ?? null;
     const md = payload.data.markdown ?? "";
     const html = payload.data.html ?? "";
     const htmlExtracted = html ? extractPageContent(html) : null;
@@ -815,21 +961,38 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
         statusCode: payload.data.metadata?.statusCode ?? null
       }
     };
-  } catch (err) {
-    return {
-      used: "firecrawl",
-      configured: true,
-      ok: false,
-      title: null,
-      description: null,
-      provider: null,
-      language: null,
-      hasStructuredData: false,
-      modules: [],
-      lessons: [],
-      error: err instanceof Error ? err.message : "Firecrawl request failed"
-    };
   }
+  return failureResult(
+    classifyFailure(null, null, targetUrl, null, "Firecrawl retry loop exited unexpectedly")
+  );
+}
+function failureResult(info) {
+  return {
+    used: "firecrawl",
+    configured: true,
+    ok: false,
+    title: null,
+    description: null,
+    provider: null,
+    language: null,
+    hasStructuredData: false,
+    modules: [],
+    lessons: [],
+    error: info.message,
+    errorInfo: info
+  };
+}
+async function readErrorBodyCode(response) {
+  try {
+    const body = await response.json();
+    return typeof body.code === "string" ? body.code : null;
+  } catch {
+    return null;
+  }
+}
+function exponentialBackoffMs(attempt) {
+  const base = 1e3 * 2 ** (attempt - 1);
+  return Math.round(base * (0.75 + Math.random() * 0.5));
 }
 async function extractWithLlmScraper(input, fetchFn = fetch) {
   if (!input.aiProcessingPermitted) {
@@ -1097,6 +1260,7 @@ function tableToStructure(table, sink, seen) {
     }
     return null;
   };
+  const scheduleNotes = [];
   let lastGroup = "";
   let currentModule = null;
   const groupHeader = groupIdx >= 0 ? table.headers[groupIdx].replace(/[*_`#]/g, "").trim() : "";
@@ -1118,6 +1282,10 @@ function tableToStructure(table, sink, seen) {
       for (const title of lines) {
         if (!title || title.length < 3 || title.length > 160) continue;
         if (!acceptHeading(title)) continue;
+        if (LECTURE_LOGISTICS_PATTERN.test(title)) {
+          scheduleNotes.push({ groupTitle, text: title });
+          continue;
+        }
         const key = title.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
@@ -1306,6 +1474,7 @@ function extractStructureFromMarkdown(markdown, html) {
   return { modules, orphanLessons, acceptedLines, rejectedCount };
 }
 var LESSON_ITEM_PATTERN = /\b(lesson|lecture|unit \d|week \d|session \d|topic \d|activity|reading|video:|quiz|assignment|exercise|tutorial|lab \d|project)\b/i;
+var LECTURE_LOGISTICS_PATTERN = /^Lecture\s*\d+\b[^:]*\b(handed out|due|out|released|collected)\b/i;
 var COURSE_TITLE_MARKER = /^(course|syllabus|curriculum|contents?|modules?|lessons?|outline|overview|introduction)$|^welcome\b/i;
 function cleanHeading(text) {
   return text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/\s*#\d+$/, "").trim().slice(0, 160);
@@ -2192,15 +2361,24 @@ async function handler(request) {
     });
   }
   const firecrawlResult = await extractWithFirecrawl(url.toString());
-  if (firecrawlResult.ok && (firecrawlResult.title || firecrawlResult.description)) {
-    const landingStructure = extractStructureFromMarkdown(
-      firecrawlResult.markdown ?? "",
-      firecrawlResult.html
-    );
-    const retrievedPages = [
-      { url: url.toString(), structure: landingStructure }
-    ];
+  if (firecrawlResultProcessable(firecrawlResult)) {
+    const parsePage = (fetch2, pageUrl) => ({
+      url: pageUrl,
+      finalUrl: fetch2.sourceMetadata?.sourceUrl ?? pageUrl,
+      fetch: fetch2,
+      markdown: fetch2.markdown ?? "",
+      html: fetch2.html ?? "",
+      tables: extractHtmlTables(fetch2.html ?? ""),
+      structure: extractStructureFromMarkdown(fetch2.markdown ?? "", fetch2.html),
+      structural: false,
+      novelFractionValue: 1
+    });
+    const retrievedPages = [];
+    const landingPage = parsePage(firecrawlResult, url.toString());
+    landingPage.structural = landingPage.structure.modules.length > 0 || landingPage.structure.orphanLessons.length >= 2;
+    retrievedPages.push(landingPage);
     const discoveryNotes = [];
+    let metadataOnlyPages = 0;
     if ((firecrawlResult.links?.length ?? 0) > 0) {
       const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 6);
       for (const candidate of candidates) {
@@ -2208,26 +2386,28 @@ async function handler(request) {
         const dest = validateDestination(candidate.url);
         if (!dest.ok) continue;
         const candidateFetch = await extractWithFirecrawl(candidate.url);
-        if (!candidateFetch.ok || !candidateFetch.markdown) continue;
-        const candidateStructure = extractStructureFromMarkdown(
-          candidateFetch.markdown,
-          candidateFetch.html
-        );
-        if (candidateStructure.modules.length === 0 && candidateStructure.orphanLessons.length < 3) continue;
+        if (!firecrawlResultProcessable(candidateFetch)) continue;
+        const page = parsePage(candidateFetch, candidate.url);
         const existingText = retrievedPages.map((p) => p.structure.acceptedLines.join(" ")).join(" ");
-        const candidateText = candidateStructure.acceptedLines.join(" ");
-        if (novelFraction(candidateText, existingText) < 0.15) continue;
-        retrievedPages.push({ url: candidate.url, structure: candidateStructure });
-        discoveryNotes.push(`"${candidate.anchorText}" \u2192 ${candidate.url}`);
+        page.novelFractionValue = novelFraction(page.structure.acceptedLines.join(" "), existingText);
+        if (page.novelFractionValue < 0.15) continue;
+        page.structural = page.structure.modules.length > 0 || page.structure.orphanLessons.length >= 2;
+        if (!page.structural) metadataOnlyPages += 1;
+        retrievedPages.push(page);
+        discoveryNotes.push(`"${candidate.anchorText}" \u2192 ${candidate.url}${page.structural ? "" : " (metadata only)"}`);
         if (retrievedPages.length >= 5) break;
       }
     }
     const syllabusNote = discoveryNotes.length > 0 ? ` Syllabus pages retrieved: ${discoveryNotes.join("; ")}.` : "";
-    const merged = mergeStructures(retrievedPages.map((p) => ({ structure: p.structure, sourceUrl: p.url })));
-    const allTables = retrievedPages.flatMap((p) => extractHtmlTables(p.structure.acceptedLines.join("\n")));
+    const merged = mergeStructures(
+      retrievedPages.filter((p) => p.structural).map((p) => ({ structure: p.structure, sourceUrl: p.url }))
+    );
+    const allTables = retrievedPages.flatMap((p) => p.tables);
+    const combinedMarkdown = retrievedPages.map((p) => p.markdown).join("\n\n");
+    const combinedHtml = retrievedPages.map((p) => p.html).join("\n");
     const courseMetadata = extractCourseMetadata(
-      retrievedPages.map((p) => p.structure.acceptedLines.join("\n")).join("\n") || (firecrawlResult.markdown ?? ""),
-      firecrawlResult.html ?? "",
+      combinedMarkdown || (firecrawlResult.markdown ?? ""),
+      combinedHtml || (firecrawlResult.html ?? ""),
       {
         keywords: firecrawlResult.sourceMetadata?.keywords,
         canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? void 0,
@@ -2236,6 +2416,11 @@ async function handler(request) {
       allTables,
       url.toString()
     );
+    const pageSources = retrievedPages.map((p) => ({
+      url: p.url,
+      structural: p.structural,
+      novelFraction: Math.round(p.novelFractionValue * 100) / 100
+    }));
     const moduleTitles = merged.modules.map((m) => m.title);
     const lessonTitles = merged.modules.flatMap((m) => m.lessons.map(
       (l) => l.durationMinutes !== null ? `${l.title} (${l.durationMinutes} min)` : l.title
@@ -2291,6 +2476,8 @@ async function handler(request) {
           })),
           sources: merged.sources,
           pagesRetrieved: retrievedPages.length,
+          pageSources,
+          usage: firecrawlUsageSnapshot(),
           creditsUsed: firecrawlResult.creditsUsed ?? null
         },
         courseMetadata,

@@ -5,7 +5,7 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
   throw Error('Dynamic require of "' + x + '" is not supported');
 });
 
-// netlify/functions-src/read-course-page.mts
+// read-course-page.mts
 import {
   initializeApp,
   cert,
@@ -14,7 +14,7 @@ import {
 import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 
-// netlify/functions-src/coursePageExtraction.ts
+// coursePageExtraction.ts
 var COURSE_SYLLABUS_MARKERS = /\b(module|lesson|week|unit|chapter|part \d|topic|session|assignment|lab \d|course outline|syllabus)\b/i;
 function extractJsonLdCourses(html) {
   const courses = [];
@@ -116,7 +116,7 @@ function extractPageContent(html) {
   };
 }
 
-// netlify/functions-src/githubCourseAdapter.ts
+// githubCourseAdapter.ts
 async function fetchRepoInfo(owner, repo, fetchFn = fetch) {
   const data = await fetchViaGitHubRest(
     `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
@@ -212,7 +212,7 @@ async function fetchViaGitHubRestRaw(path, fetchFn = fetch) {
   return res.text();
 }
 
-// netlify/functions-src/providerConnectors.ts
+// providerConnectors.ts
 function emptyUnifiedMetadata(url) {
   return {
     title: { value: null, provenance: "unverified" },
@@ -498,7 +498,11 @@ var COURSERA_ADAPTER = {
     // Catalog endpoints respond publicly, but they are NOT documented as an
     // authorised Developer Program API; data use needs the agreement.
     officialApi: "approval_required",
-    publicPageReader: "manual_import_only"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: "https://dev.coursera.com/",
   apiRequirements: "The Catalog API (api.coursera.org) responds publicly. Formal data-use authorisation \u2014 including AI processing and redistribution \u2014 requires enrolment in the Coursera Developer Program (building.coursera.org/developer-program/agreement) and acceptance of its terms. Coursera Business/Campus/Government APIs are organisation-scoped and do NOT grant marketplace catalogue rights.",
@@ -548,10 +552,14 @@ var FUTURELEARN_ADAPTER = {
   parseCourseId: (url) => url.pathname.match(/^\/courses\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: "approval_required",
-    publicPageReader: "manual_import_only"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: null,
-  apiRequirements: "FutureLearn does not publish a public catalogue API for third parties. Automated page retrieval is disabled pending explicit authorisation; learners retain link saving, paste and manual entry.",
+  apiRequirements: "FutureLearn does not publish a public catalogue API for third parties. OWNER DECISION (2026-12-03): automated page retrieval via Firecrawl is permitted by the product owner; earlier restriction lifted.",
   availableFields: null,
   dataUseRestrictions: "FutureLearn terms restrict automated access. Manual workflows remain fully available."
 };
@@ -565,7 +573,11 @@ var UDEMY_ADAPTER = {
     // udemy.com/developers/affiliate/ — page now 403s). No verified
     // operational marketplace API route exists for third parties today.
     officialApi: "approval_required",
-    publicPageReader: "manual_import_only"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: "https://www.udemy.com/developers/affiliate/",
   apiRequirements: "The legacy Affiliate API v2 is discontinued (since 1 January 2025). Udemy Business APIs cover only an organisation's own account content and do NOT grant consumer-marketplace catalogue access. An operational, authorised marketplace route must be verified through Udemy's partner programme before any automatic import.",
@@ -579,10 +591,11 @@ var EDX_ADAPTER = {
   parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: "approval_required",
-    // Phase 5A: automated page retrieval is blocked pending explicit
-    // authorisation review. Learners retain link saving, paste and manual
-    // entry workflows.
-    publicPageReader: "page_reader_requires_review"
+    // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+    // permitted via Firecrawl despite documented provider terms — this
+    // reverses the earlier approval_required gate on the owner's
+    // instruction. AI-processing/storage gates elsewhere are unchanged.
+    publicPageReader: "public_page_reader_allowed"
   },
   apiDocsUrl: "https://docs.edx.org/",
   apiRequirements: "edX catalogue/discovery APIs require partner credentials (HTTP 403 observed without them). Public page reading remains permitted.",
@@ -630,7 +643,7 @@ var PROVIDER_ADAPTERS = [
   OPENEDX_ADAPTER
 ];
 
-// netlify/functions-src/scraperAdapters.ts
+// scraperAdapters.ts
 function env(name) {
   return process.env[name];
 }
@@ -669,6 +682,99 @@ function extractMarkdownOutline(markdown) {
   }
   return { title, description, modules, lessons };
 }
+function firecrawlResultProcessable(result) {
+  if (!result.ok) return false;
+  if (result.title || result.description) return true;
+  if ((result.markdown?.length ?? 0) >= 200) return true;
+  if ((result.html?.length ?? 0) >= 200) return true;
+  if ((result.modules?.length ?? 0) > 0 || (result.lessons?.length ?? 0) > 0) return true;
+  if ((result.headings?.length ?? 0) > 0) return true;
+  return false;
+}
+function parseRetryAfter(value) {
+  if (!value) return null;
+  const raw = value.trim();
+  if (/^\d+$/.test(raw)) return { ms: Number(raw) * 1e3, raw };
+  const asDate = Date.parse(raw);
+  if (!Number.isNaN(asDate)) {
+    const ms = asDate - Date.now();
+    return { ms: Math.max(0, ms), raw };
+  }
+  return null;
+}
+function classifyFailure(status, bodyCode, targetUrl, retryAfter, message) {
+  let kind;
+  let transient = false;
+  if (status === 429) {
+    kind = bodyCode && /concurr/i.test(bodyCode) ? "concurrency" : "rate_limited";
+    transient = true;
+  } else if (status === 402) {
+    kind = "payment_required";
+  } else if (status === 401 || status === 403) {
+    kind = "auth_failed";
+  } else if (status !== null && status >= 500) {
+    kind = "server_error";
+    transient = true;
+  } else if (status !== null) {
+    kind = "invalid_response";
+  } else {
+    kind = "network_error";
+    transient = true;
+  }
+  return {
+    kind,
+    httpStatus: status,
+    code: bodyCode,
+    message,
+    retryAfterMs: retryAfter?.ms ?? null,
+    retryAfterRaw: retryAfter?.raw ?? null,
+    requestId: null,
+    targetUrl,
+    transient
+  };
+}
+var firecrawlUsage = {
+  invocations: 0,
+  successes: 0,
+  failures: 0,
+  retries: 0,
+  documentsReturned: 0,
+  estimatedCredits: 0
+};
+var lastProviderReportedCredits = null;
+function firecrawlUsageSnapshot() {
+  return {
+    ...firecrawlUsage,
+    creditsReportedByProvider: lastProviderReportedCredits,
+    scope: "per_function_instance"
+  };
+}
+var schedulerState = {
+  timestamps: [],
+  inFlight: 0,
+  maxRpm: Number(env("FIRECRAWL_MAX_RPM")) || 10,
+  maxConcurrency: Number(env("FIRECRAWL_MAX_CONCURRENCY")) || 2
+};
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function acquireSchedulerSlot() {
+  while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
+    await sleep(120);
+  }
+  schedulerState.inFlight += 1;
+  const now = Date.now();
+  schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 6e4);
+  if (schedulerState.timestamps.length >= schedulerState.maxRpm) {
+    const waitMs = 6e4 - (now - schedulerState.timestamps[0]) + 25;
+    if (waitMs > 0) await sleep(waitMs);
+  }
+  schedulerState.timestamps.push(Date.now());
+}
+function releaseSchedulerSlot() {
+  schedulerState.inFlight = Math.max(0, schedulerState.inFlight - 1);
+}
+var inFlightScrapes = /* @__PURE__ */ new Map();
+var scrapeCache = /* @__PURE__ */ new Map();
+var SCRAPE_CACHE_TTL_MS = 10 * 60 * 1e3;
 async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
   const apiKey = env("FIRECRAWL_API_KEY");
   const baseUrl = env("FIRECRAWL_API_URL") || (apiKey ? "https://api.firecrawl.dev" : "");
@@ -683,45 +789,93 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
       language: null,
       hasStructuredData: false,
       modules: [],
-      lessons: []
+      lessons: [],
+      errorInfo: {
+        kind: "invalid_response",
+        httpStatus: null,
+        code: null,
+        message: "Firecrawl is not configured (FIRECRAWL_API_KEY / FIRECRAWL_API_URL).",
+        retryAfterMs: null,
+        retryAfterRaw: null,
+        requestId: null,
+        targetUrl,
+        transient: false
+      }
     };
   }
-  const endpoint = `${baseUrl.replace(/\/$/, "")}/v1/scrape`;
+  const cacheKey2 = targetUrl.replace(/\/$/, "");
+  const cached = scrapeCache.get(cacheKey2);
+  if (cached && Date.now() - cached.at < SCRAPE_CACHE_TTL_MS && cached.result.ok) {
+    return cached.result;
+  }
+  const inFlight = inFlightScrapes.get(cacheKey2);
+  if (inFlight) return inFlight;
+  const run = scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, 2);
+  inFlightScrapes.set(cacheKey2, run);
+  const settled = await run.finally(() => inFlightScrapes.delete(cacheKey2));
+  if (settled.ok) scrapeCache.set(cacheKey2, { result: settled, at: Date.now() });
+  return settled;
+}
+async function scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, maxAttempts) {
+  const endpoint = `${baseUrl.replace(/\/$/, "")}/v2/scrape`;
   const headers = {
     "Content-Type": "application/json"
   };
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
-  try {
-    const response = await fetchFn(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        url: targetUrl,
-        formats: ["markdown", "html"],
-        onlyMainContent: true,
-        timeout: 1e4
-      }),
-      signal: AbortSignal.timeout(12e3)
-    });
+  const deadline = Date.now() + 16e3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await acquireSchedulerSlot();
+    firecrawlUsage.invocations += 1;
+    let response;
+    try {
+      response = await fetchFn(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          url: targetUrl,
+          formats: ["markdown", "html", "links"],
+          onlyMainContent: false,
+          timeout: 15e3
+        }),
+        signal: AbortSignal.timeout(2e4)
+      });
+    } catch (err) {
+      releaseSchedulerSlot();
+      firecrawlUsage.failures += 1;
+      const msg = err instanceof Error ? err.message : String(err);
+      const info = classifyFailure(null, null, targetUrl, null, msg);
+      if (msg === "timeout" || /timeout|abort/i.test(msg)) info.kind = "timeout";
+      return failureResult(info);
+    }
+    releaseSchedulerSlot();
     if (!response.ok) {
-      return {
-        used: "firecrawl",
-        configured: true,
-        ok: false,
-        title: null,
-        description: null,
-        provider: null,
-        language: null,
-        hasStructuredData: false,
-        modules: [],
-        lessons: [],
-        error: `Firecrawl returned HTTP ${response.status}`
-      };
+      const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+      const bodyCode = await readErrorBodyCode(response);
+      firecrawlUsage.failures += 1;
+      const info = classifyFailure(
+        response.status,
+        bodyCode,
+        targetUrl,
+        retryAfter,
+        `Firecrawl returned HTTP ${response.status}${bodyCode ? ` (${bodyCode})` : ""}`
+      );
+      if (info.transient && attempt < maxAttempts) {
+        const waitMs = retryAfter?.ms ?? exponentialBackoffMs(attempt);
+        if (Date.now() + waitMs <= deadline) {
+          if (retryAfter) await sleep(waitMs);
+          else await sleep(exponentialBackoffMs(attempt));
+          firecrawlUsage.retries += 1;
+          continue;
+        }
+        return failureResult(info);
+      }
+      return failureResult(info);
     }
     const payload = await response.json();
     if (!payload.success || !payload.data) {
+      firecrawlUsage.failures += 1;
       return {
         used: "firecrawl",
         configured: true,
@@ -733,13 +887,32 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
         hasStructuredData: false,
         modules: [],
         lessons: [],
-        error: "Firecrawl returned no data"
+        error: "Firecrawl returned no data",
+        errorInfo: classifyFailure(response.status, null, targetUrl, null, "Firecrawl returned no data")
       };
     }
+    firecrawlUsage.successes += 1;
+    firecrawlUsage.documentsReturned += 1;
+    firecrawlUsage.estimatedCredits += payload.creditsUsed ?? 1;
+    lastProviderReportedCredits = payload.creditsUsed ?? null;
     const md = payload.data.markdown ?? "";
     const html = payload.data.html ?? "";
     const htmlExtracted = html ? extractPageContent(html) : null;
     const mdExtracted = md ? extractMarkdownOutline(md) : null;
+    const normalisedLinks = [];
+    for (const raw of Array.isArray(payload.data.links) ? payload.data.links : []) {
+      let href = "";
+      let text = "";
+      if (typeof raw === "string") {
+        href = raw;
+      } else if (raw && typeof raw === "object") {
+        const obj = raw;
+        href = typeof obj.url === "string" && obj.url || typeof obj.href === "string" && obj.href || typeof obj.link === "string" && obj.link || "";
+        text = typeof obj.text === "string" ? obj.text : "";
+        if (!href && typeof obj.content === "string") text = obj.content;
+      }
+      if (href) normalisedLinks.push({ text: text.trim(), href });
+    }
     const origin = (() => {
       try {
         return new URL(targetUrl).origin;
@@ -749,11 +922,11 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
     })();
     const seen = /* @__PURE__ */ new Set();
     const links = [];
-    for (const l of payload.data.links ?? []) {
-      if (!l.url || links.length >= 120) continue;
+    for (const l of normalisedLinks) {
+      if (!l.href || links.length >= 120) continue;
       let abs;
       try {
-        abs = new URL(l.url, targetUrl);
+        abs = new URL(l.href, targetUrl);
       } catch {
         continue;
       }
@@ -776,25 +949,50 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
       modules: mdExtracted?.modules ?? [],
       lessons: mdExtracted?.lessons ?? [],
       markdown: md,
+      html,
       links,
       headings,
-      creditsUsed: payload.creditsUsed ?? null
-    };
-  } catch (err) {
-    return {
-      used: "firecrawl",
-      configured: true,
-      ok: false,
-      title: null,
-      description: null,
-      provider: null,
-      language: null,
-      hasStructuredData: false,
-      modules: [],
-      lessons: [],
-      error: err instanceof Error ? err.message : "Firecrawl request failed"
+      creditsUsed: payload.creditsUsed ?? null,
+      sourceMetadata: {
+        canonicalUrl: payload.data.metadata?.canonicalUrl ?? payload.data.metadata?.url ?? null,
+        sourceUrl: payload.data.metadata?.sourceURL ?? null,
+        keywords: Array.isArray(payload.data.metadata?.keywords) ? payload.data.metadata.keywords : payload.data.metadata?.keywords ? payload.data.metadata.keywords.split(",").map((k) => k.trim()).filter(Boolean) : [],
+        openGraph: payload.data.metadata?.openGraph ?? {},
+        statusCode: payload.data.metadata?.statusCode ?? null
+      }
     };
   }
+  return failureResult(
+    classifyFailure(null, null, targetUrl, null, "Firecrawl retry loop exited unexpectedly")
+  );
+}
+function failureResult(info) {
+  return {
+    used: "firecrawl",
+    configured: true,
+    ok: false,
+    title: null,
+    description: null,
+    provider: null,
+    language: null,
+    hasStructuredData: false,
+    modules: [],
+    lessons: [],
+    error: info.message,
+    errorInfo: info
+  };
+}
+async function readErrorBodyCode(response) {
+  try {
+    const body = await response.json();
+    return typeof body.code === "string" ? body.code : null;
+  } catch {
+    return null;
+  }
+}
+function exponentialBackoffMs(attempt) {
+  const base = 1e3 * 2 ** (attempt - 1);
+  return Math.round(base * (0.75 + Math.random() * 0.5));
 }
 async function extractWithLlmScraper(input, fetchFn = fetch) {
   if (!input.aiProcessingPermitted) {
@@ -917,8 +1115,8 @@ ${boundedText}`
   }
 }
 
-// netlify/functions-src/syllabusDiscovery.ts
-var SYLLABUS_TEXT_PATTERN = /\b(syllabus|curriculum|course content|course outline|modules?|lessons?|learning units?|course structure|what you.?ll (learn|study)|programme|study plan|weekly schedule|table of contents)\b/i;
+// syllabusDiscovery.ts
+var SYLLABUS_TEXT_PATTERN = /\b(syllabus|curriculum|calendar|course schedule|weekly schedule|schedule|course content|course outline|course structure|modules?|lessons?|lectures?|learning units?|learning plan|study plan|programme structure|materials? by lecture|materials|readings|assignments|assessments|units|topics|weekly content|what you.?ll (learn|study)|table of contents)\b/i;
 var EXCLUDED_TEXT_PATTERN = /\b(instructor|teacher|lecturer|about (us|the)|biography|bio\b|pricing|price|fees|enrol|enroll|sign ?up|sign ?in|register|account|reviews?|testimonials?|faq|blog|podcast|careers|contact|privacy|terms|refund|certificate cost|related courses|recommended|similar courses|other courses|more courses|newsletter|scholarship|for business|gift)\b/i;
 var EXCLUDED_PATH_PATTERN = /\/(pricing|signup|sign-up|register|login|account|cart|checkout|blog|about|instructor|teachers?|reviews?|faq|privacy|terms|contact|careers)(\/|$)/i;
 function scoreSyllabusLinks(links, pageUrl, cap = 3) {
@@ -970,6 +1168,196 @@ function scoreSyllabusLinks(links, pageUrl, cap = 3) {
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, cap);
 }
+var COLUMN_ROLE_PATTERNS = [
+  { role: "group", re: /^(week|module|unit|chapter|section|part|module\s*#|wk)\b/i },
+  { role: "date", re: /^(date|dates)\b/i },
+  { role: "day", re: /^(day|mon|tue|wed|thu|fri|sat|sun)\b/i },
+  { role: "time", re: /^(time|start|end|hours?\s*(of|per)|slot)\b/i },
+  { role: "duration", re: /^(duration|length|min(?:ute)?s?|hrs?|hours?)\b/i },
+  { role: "lesson", re: /\b(lecture|lesson|session|class|video|tutorial|lab)\b/i },
+  { role: "topic", re: /\b(topic|subject|title|content|theme|name|component)\b/i },
+  { role: "activity", re: /\b(activity|task|work|exercise)\b/i },
+  { role: "reading", re: /\b(reading|readings|textbook|book)\b/i },
+  { role: "resource", re: /\b(resource|materials?|slides|handout|download|files?)\b/i },
+  { role: "assignment", re: /\b(assignment|homework|problem\s*set|ps\d*|project|due\s*date|deadline|due)\b/i },
+  { role: "assessment", re: /\b(assessment|weight|grading|grade|marks?)\b/i },
+  { role: "quiz", re: /\b(quiz|test)\b/i },
+  { role: "exam", re: /\b(exam|midterm|final)\b/i },
+  { role: "instructor", re: /\b(instructor|teacher|lecturer|speaker|presenter)\b/i },
+  { role: "description", re: /\b(description|summary|details?|overview)\b/i },
+  { role: "notes", re: /\b(notes?|comments?|remarks?)\b/i }
+];
+function classifyColumnRole(headerText) {
+  const text = headerText.replace(/[*_`]/g, "").trim();
+  if (!text) return "unknown";
+  for (const { role, re } of COLUMN_ROLE_PATTERNS) {
+    if (re.test(text)) return role;
+  }
+  return "unknown";
+}
+function parseMarkdownTable(block) {
+  const lines = block.split(/\r?\n/).filter((l) => /^\s*\|/.test(l));
+  if (lines.length < 2) return null;
+  const splitRow = (line) => line.trim().replace(/^\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim());
+  const headerCells = splitRow(lines[0]);
+  const dataLines = lines.slice(1).filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l));
+  if (dataLines.length === 0) return null;
+  if (lines.length < 3 && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[1])) return null;
+  const rows = dataLines.map((l) => splitRow(l));
+  return finaliseTable(headerCells, rows);
+}
+function finaliseTable(headerCells, rows) {
+  const width = Math.max(headerCells.length, ...rows.map((r) => r.length), 1);
+  const headers = Array.from({ length: width }, (_, i) => headerCells[i] ?? "");
+  const normalRows = rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ""));
+  const roles = headers.map((h, i) => {
+    const direct = classifyColumnRole(h);
+    if (direct !== "unknown") return direct;
+    const neighbour = headers.find((x, j) => j !== i && x.trim());
+    if (neighbour && classifyColumnRole(neighbour) !== "unknown") {
+      return i === 0 ? "group" : "unknown";
+    }
+    return "unknown";
+  });
+  return { headers, roles, rows: normalRows };
+}
+function cleanCell(text) {
+  return text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/[*_`]/g, "").replace(/<[^>]+>/g, "").trim();
+}
+function isScheduleTable(table) {
+  const meaningful = table.roles.filter((r) => r !== "unknown");
+  if (meaningful.length === 0) return false;
+  const hasGroup = table.roles.includes("group");
+  const hasLessonish = table.roles.some(
+    (r) => ["lesson", "topic", "activity", "assignment", "reading", "resource", "assessment", "quiz", "exam"].includes(r)
+  );
+  const populated = table.rows.filter((r) => r.some((c) => cleanCell(c).length >= 3)).length;
+  return (hasGroup || hasLessonish) && populated >= 2;
+}
+function tableToStructure(table, sink, seen) {
+  const groupIdx = table.roles.findIndex((r) => r === "group");
+  const isGradingTable = !table.roles.includes("group") && table.roles.includes("assessment");
+  const lessonIdxs = [];
+  const metaIdxs = [];
+  table.roles.forEach((role, idx) => {
+    if (isGradingTable) return;
+    if (["lesson", "topic", "activity", "assignment", "quiz", "exam", "reading", "resource"].includes(role)) {
+      lessonIdxs.push(idx);
+    } else if (["date", "time", "duration", "description", "notes", "instructor"].includes(role)) {
+      metaIdxs.push({ idx, role });
+    }
+  });
+  if (lessonIdxs.length === 0 && !isGradingTable) return;
+  const durationFromRow = (row) => {
+    for (const { idx, role } of metaIdxs) {
+      if (role !== "duration") continue;
+      const parsed = parseExplicitDuration(cleanCell(row[idx]));
+      if (parsed !== null) return parsed;
+    }
+    for (const idx of lessonIdxs) {
+      const parsed = parseExplicitDuration(cleanCell(row[idx]));
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  };
+  const scheduleNotes = [];
+  let lastGroup = "";
+  let currentModule = null;
+  const groupHeader = groupIdx >= 0 ? table.headers[groupIdx].replace(/[*_`#]/g, "").trim() : "";
+  const groupLabel = /^(week|module|unit|chapter|section|part|lesson|session)s?\b/i.exec(groupHeader)?.[1] ?? "";
+  const needsLabel = (t) => Boolean(groupLabel) && t.length > 0 && !new RegExp(`^${groupLabel}\\b`, "i").test(t) && t.length <= 12;
+  const withLabel = (t) => needsLabel(t) ? `${groupLabel} ${t}` : t;
+  for (const row of table.rows) {
+    const cells = row.map(cleanCell);
+    if (!cells.some((c) => c.length >= 3)) continue;
+    let groupTitle = "";
+    if (groupIdx >= 0) {
+      groupTitle = withLabel(cells[groupIdx]);
+      if (!groupTitle && lastGroup) groupTitle = lastGroup;
+      if (groupTitle) lastGroup = groupTitle;
+    }
+    if (isGradingTable) continue;
+    for (const idx of lessonIdxs) {
+      const lines = cells[idx].split(/\n/).map((s) => s.trim()).filter(Boolean);
+      for (const title of lines) {
+        if (!title || title.length < 3 || title.length > 160) continue;
+        if (!acceptHeading(title)) continue;
+        if (LECTURE_LOGISTICS_PATTERN.test(title)) {
+          scheduleNotes.push({ groupTitle, text: title });
+          continue;
+        }
+        const key = title.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const lesson = { title, durationMinutes: durationFromRow(row) };
+        sink.acceptedLines.push(title);
+        if (groupTitle) {
+          const moduleKey = groupTitle.toLowerCase();
+          if (!currentModule || currentModule.title.toLowerCase() !== moduleKey) {
+            currentModule = sink.modules.find((m) => m.title.toLowerCase() === moduleKey) ?? null;
+            if (!currentModule) {
+              currentModule = { title: groupTitle, lessons: [] };
+              sink.modules.push(currentModule);
+            }
+          }
+          currentModule.lessons.push(lesson);
+        } else {
+          sink.orphanLessons.push(lesson);
+        }
+      }
+    }
+  }
+}
+function extractHtmlTables(html) {
+  const tables = [];
+  const tableRe = /<table[\s\S]*?<\/table>/gi;
+  let tm;
+  while ((tm = tableRe.exec(html)) !== null && tables.length < 12) {
+    const tableHtml = tm[0];
+    const rowRe = /<tr[\s\S]*?<\/tr>/gi;
+    const rows = [];
+    const grid = [];
+    let rm;
+    let rowIndex = 0;
+    while ((rm = rowRe.exec(tableHtml)) !== null) {
+      const rowHtml = rm[0];
+      const cellRe = /<(t[dh])[^>]*>([\s\S]*?)<\/\1>/gi;
+      let cm;
+      let col = 0;
+      const rowCells = [];
+      const isHeaderRow = /<th[\s>]/i.test(rowHtml);
+      while ((cm = cellRe.exec(rowHtml)) !== null) {
+        const attrs = cm[0].slice(0, cm[0].indexOf(">"));
+        const colspan = Number(attrs.match(/colspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
+        const rowspan = Number(attrs.match(/rowspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
+        const text = decodeEntities(
+          cm[2].replace(/<\/(p|div|li|tr|ul|ol|h[1-6])>/gi, "\n").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, " ")
+        ).split(/\n/).map((seg) => seg.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+        while (grid[rowIndex]?.[col] !== void 0) col += 1;
+        for (let r = 0; r < rowspan; r++) {
+          for (let c = 0; c < colspan; c++) {
+            grid[rowIndex + r] ??= [];
+            grid[rowIndex + r][col + c] = r === 0 ? text : "";
+          }
+        }
+        rowCells.push(text);
+        col += colspan;
+      }
+      void isHeaderRow;
+      rowIndex += 1;
+    }
+    if (grid.length < 3) continue;
+    const header = grid[0].map((c) => c ?? "");
+    const dataRows = grid.slice(1).map((r) => r.map((c) => c ?? ""));
+    tables.push(finaliseTable(header, dataRows));
+    rows.push(...dataRows);
+    void rows;
+  }
+  return tables;
+}
+function decodeEntities(text) {
+  return text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
+}
 var DURATION_PATTERN = /(\d{1,3})\s*(?:-|–|to)?\s*(min|mins|minutes|hrs?|hours?)\b/i;
 function parseExplicitDuration(line) {
   const m = line.match(DURATION_PATTERN);
@@ -980,7 +1368,7 @@ function parseExplicitDuration(line) {
 }
 var NAV_JUNK_PATTERN = /^(home|courses|all courses|categories|search|menu|log ?in|sign ?up|register|share|enroll now|start learning|browse|see all|view all|show more|load more|read more|learn more|apply now|back|next|previous|related|recommended for you|frequently bought|students also bought|what's included|description|overview$|who is this course for|instructors?|reviews|ratings?|about us|footer|copyright)/i;
 var MARKETING_PATTERN = /\b(buy now|discount|coupon|bestseller|best seller|hot (and|&) new|money[- ]back guarantee|lifetime access|limited time|enroll? (now|today)|30-day guarantee|subtitles|language:|last updated \d|created by)\b/i;
-function extractStructureFromMarkdown(markdown) {
+function extractStructureFromMarkdown(markdown, html) {
   const modules = [];
   const orphanLessons = [];
   const acceptedLines = [];
@@ -992,7 +1380,35 @@ function extractStructureFromMarkdown(markdown) {
   let currentModule = null;
   let sawAnyModuleHeading = false;
   let insideRejectedSection = false;
-  for (const rawLine of markdown.split(/\r?\n/)) {
+  const segments = [];
+  const lines = markdown.split(/\r?\n/);
+  let tableBuffer = [];
+  const flushTable = () => {
+    if (tableBuffer.length > 0) {
+      segments.push({ kind: "table", text: tableBuffer.join("\n") });
+      tableBuffer = [];
+    }
+  };
+  for (const rawLine of lines) {
+    if (/^\s*\|/.test(rawLine)) {
+      tableBuffer.push(rawLine);
+    } else {
+      flushTable();
+      segments.push({ kind: "line", text: rawLine });
+    }
+  }
+  flushTable();
+  for (const segment of segments) {
+    if (segment.kind === "table") {
+      const table = parseMarkdownTable(segment.text);
+      if (table && isScheduleTable(table)) {
+        tableToStructure(table, { modules, orphanLessons, acceptedLines }, seen);
+      } else {
+        rejectedCount += 1;
+      }
+      continue;
+    }
+    const rawLine = segment.text;
     const line = rawLine.trim();
     if (!line) continue;
     const headingMatch = line.match(/^(#{1,2})\s+(.+)$/);
@@ -1048,9 +1464,17 @@ function extractStructureFromMarkdown(markdown) {
   for (const mod of modules) {
     mod.lessons = mod.lessons.filter((l) => l.title.toLowerCase() !== mod.title.toLowerCase());
   }
+  if (html && acceptedLines.filter((l) => /^\s*\|/.test(l)).length === 0) {
+    for (const table of extractHtmlTables(html)) {
+      if (isScheduleTable(table)) {
+        tableToStructure(table, { modules, orphanLessons, acceptedLines }, seen);
+      }
+    }
+  }
   return { modules, orphanLessons, acceptedLines, rejectedCount };
 }
 var LESSON_ITEM_PATTERN = /\b(lesson|lecture|unit \d|week \d|session \d|topic \d|activity|reading|video:|quiz|assignment|exercise|tutorial|lab \d|project)\b/i;
+var LECTURE_LOGISTICS_PATTERN = /^Lecture\s*\d+\b[^:]*\b(handed out|due|out|released|collected)\b/i;
 var COURSE_TITLE_MARKER = /^(course|syllabus|curriculum|contents?|modules?|lessons?|outline|overview|introduction)$|^welcome\b/i;
 function cleanHeading(text) {
   return text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/\s*#\d+$/, "").trim().slice(0, 160);
@@ -1120,7 +1544,303 @@ function mergeStructures(parts) {
   return { modules, totalLessons, sources };
 }
 
-// netlify/functions-src/read-course-page.mts
+// courseMetadata.ts
+var LABEL_SYNONYMS = [
+  // Duration & scheduling (before generic "hours" catches)
+  { field: "weeklyWorkload", re: /^(weekly workload|workload|study time|time commitment|effort|hours per week|weekly hours|contact hours|weekly schedule)\b/i },
+  { field: "totalDuration", re: /^(course length|length|duration|total duration|total study hours|estimated time|course duration)\b/i },
+  { field: "weeksCount", re: /^(weeks|number of weeks|weeks long)\b/i },
+  { field: "startDate", re: /^(start date|begins|start|enrollment starts|course start)\b/i },
+  { field: "endDate", re: /^(end date|ends|finish date)\b/i },
+  // Academic
+  { field: "prerequisites", re: /^(prerequisites?|pre-?req|required (knowledge|background)|prerequisite knowledge|recommended (background|prior knowledge))\b/i },
+  { field: "learningObjectives", re: /^(learning (objectives|goals|outcomes)|what you.?ll learn|objectives)\b/i },
+  { field: "instructors", re: /^(instructors?|taught by|lecturers?|professors?|teacher)\b/i },
+  { field: "requiredTextbooks", re: /^(required (text|textbook|reading|materials)|textbooks?|recommended readings?)\b/i },
+  { field: "academicLevel", re: /^(level|academic level|course level)\b/i },
+  { field: "difficulty", re: /^(difficulty|beginner|intermediate|advanced)\b/i },
+  { field: "department", re: /^(department|faculty|school of)\b/i },
+  { field: "subject", re: /^(subject|discipline|category|topic area)\b/i },
+  { field: "courseCode", re: /^(course (code|number|id)|catalog (number|code))\b/i },
+  // Delivery & enrolment
+  { field: "pacing", re: /^(pacing|self[- ]paced|schedule type|learning type)\b/i },
+  { field: "deliveryMode", re: /^(format|delivery|mode of study|online|in[- ]person)\b/i },
+  { field: "certificate", re: /^(certificate|certification)\b/i },
+  { field: "credits", re: /^(credits?|credit hours?|units? offered|ects)\b/i },
+  // Assessment
+  { field: "assessmentSummary", re: /^(assessment|evaluation|assessments)\b/i },
+  { field: "gradingPolicy", re: /^(grading (policy|scheme)|grade breakdown|grading)\b/i },
+  // Financial
+  { field: "fee", re: /^(fee|cost|price|tuition|course fee)\b/i },
+  { field: "isFree", re: /^(free|cost)\b/i }
+];
+function extractLabeledMarkdown(md, sourceUrl) {
+  const matches = [];
+  const lines = md.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.length > 400) continue;
+    const patterns = [
+      /^\*\*([^*:]{3,40})\**\s*[:\-]\s*(.+)$/,
+      /^#{2,4}\s+\**([^*]{3,40})\**\s*$/,
+      /^\|?\s*\*?\*?([^*|:]{3,40})\*?\*?\s*\|\s*([^|]{2,300})\|?\s*$/
+    ];
+    for (const re of patterns) {
+      const m = line.match(re);
+      if (!m || m[2] === void 0) continue;
+      const label = m[1].trim();
+      const value = m[2].replace(/\*\*/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim();
+      if (!label || !value || value.length < 1 || value.length > 300) continue;
+      if (/^(home|menu|search|log ?in|sign ?up|share|print|edit|history|donate)/i.test(label)) break;
+      for (const syn of LABEL_SYNONYMS) {
+        if (syn.re.test(label)) {
+          matches.push({ field: syn.field, value, provenance: "source_stated" });
+          break;
+        }
+      }
+      break;
+    }
+  }
+  void sourceUrl;
+  return matches;
+}
+function parseDurationPhrase(text) {
+  const m = text.match(/\b(\d{1,3}(?:\.\d)?)\s*(weeks?|months?|days?|hours?|hrs|minutes?|mins)\b/i);
+  return m ? `${m[1]} ${m[2].toLowerCase()}` : null;
+}
+function parseWeeks(text) {
+  const m = text.match(/\b(\d{1,2})\s*weeks?\b/i);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) && n > 0 && n <= 60 ? n : null;
+}
+function parseDate(text) {
+  const iso = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (iso) return iso[1];
+  const written = text.match(/\b([A-Z][a-z]+ \d{1,2},? \d{4})\b/);
+  if (written) {
+    const d = new Date(written[1].replace(",", ""));
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  return null;
+}
+function applyLabel(target, match) {
+  const v = match.value;
+  switch (match.field) {
+    case "weeklyWorkload":
+      if (!target.weeklyWorkload?.value) {
+        const d = parseDurationPhrase(v);
+        if (d) target.weeklyWorkload = { value: d, provenance: "source_stated" };
+      }
+      break;
+    case "totalDuration":
+      if (!target.totalDuration?.value) {
+        const d = parseDurationPhrase(v);
+        if (d) target.totalDuration = { value: d, provenance: "source_stated" };
+      }
+      break;
+    case "weeksCount":
+      if (!target.weeksCount?.value) {
+        const n = parseWeeks(v) ?? (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 60 ? Number(v) : null);
+        if (n !== null) target.weeksCount = { value: n, provenance: "source_stated" };
+      }
+      break;
+    case "startDate":
+      if (!target.startDate?.value) {
+        const d = parseDate(v);
+        if (d) target.startDate = { value: d, provenance: "source_stated" };
+      }
+      break;
+    case "endDate":
+      if (!target.endDate?.value) {
+        const d = parseDate(v);
+        if (d) target.endDate = { value: d, provenance: "source_stated" };
+      }
+      break;
+    case "prerequisites":
+      if (!target.prerequisites?.value && v.length >= 3) {
+        target.prerequisites = { value: v.slice(0, 500), provenance: "source_stated" };
+      }
+      break;
+    case "learningObjectives":
+      target.learningObjectives ??= { value: [], provenance: "source_stated" };
+      if (v.length >= 3 && v.length <= 200) target.learningObjectives.value.push(v);
+      break;
+    case "instructors":
+      target.instructors ??= { value: [], provenance: "source_stated" };
+      if (v.length >= 2 && v.length <= 120) target.instructors.value.push(v);
+      break;
+    case "requiredTextbooks":
+      target.requiredTextbooks ??= { value: [], provenance: "source_stated" };
+      if (v.length >= 3 && v.length <= 200) target.requiredTextbooks.value.push(v);
+      break;
+    case "academicLevel":
+    case "difficulty":
+      if (!target.difficulty?.value && /^(beginner|intermediate|advanced|introductory|undergraduate|graduate|intro)/i.test(v)) {
+        target.difficulty = { value: v.slice(0, 60), provenance: "source_stated" };
+      } else if (!target.academicLevel?.value && v.length <= 80) {
+        target.academicLevel = { value: v.slice(0, 80), provenance: "source_stated" };
+      }
+      break;
+    case "department":
+      if (!target.department?.value && v.length <= 120) target.department = { value: v, provenance: "source_stated" };
+      break;
+    case "subject":
+      if (!target.subject?.value && v.length <= 80) target.subject = { value: v, provenance: "source_stated" };
+      break;
+    case "courseCode":
+      if (!target.courseCode?.value && /^[A-Z]{2,4}[\s.-]?\d{2,4}[A-Z]?$/i.test(v.trim())) {
+        target.courseCode = { value: v.trim(), provenance: "source_stated" };
+      }
+      break;
+    case "pacing":
+      if (!target.pacing?.value && /self.?paced|instructor.?led|cohort/i.test(v)) {
+        target.pacing = { value: /self.?paced/i.test(v) ? "Self-paced" : "Instructor-led", provenance: "source_stated" };
+      }
+      break;
+    case "deliveryMode":
+      if (!target.deliveryMode?.value && v.length <= 80) target.deliveryMode = { value: v.slice(0, 80), provenance: "source_stated" };
+      break;
+    case "certificate":
+      if (!target.certificate?.value && v.length <= 120) target.certificate = { value: v.slice(0, 120), provenance: "source_stated" };
+      break;
+    case "credits":
+      if (!target.credits?.value && /\d/.test(v) && v.length <= 40) target.credits = { value: v.slice(0, 40), provenance: "source_stated" };
+      break;
+    case "assessmentSummary":
+      if (!target.assessmentSummary?.value && v.length >= 3) target.assessmentSummary = { value: v.slice(0, 500), provenance: "source_stated" };
+      break;
+    case "gradingPolicy":
+      if (!target.gradingPolicy?.value && v.length >= 3) target.gradingPolicy = { value: v.slice(0, 500), provenance: "source_stated" };
+      break;
+    case "fee":
+      if (!target.fee?.value && /[\d$€£¥]/.test(v) && v.length <= 80) {
+        target.fee = { value: v.slice(0, 80), provenance: "source_stated" };
+        target.isFree = { value: /free/i.test(v), provenance: "source_stated" };
+      }
+      break;
+    case "isFree":
+      if (!target.isFree?.value) target.isFree = { value: /\bfree\b/i.test(v), provenance: "source_stated" };
+      break;
+  }
+}
+function gradingFromTable(table) {
+  const weightIdx = table.roles.indexOf("assessment");
+  const componentIdx = table.roles.findIndex((r) => ["lesson", "topic", "activity", "quiz", "exam", "assignment"].includes(r));
+  if (weightIdx < 0 || componentIdx < 0) return null;
+  const parts = [];
+  for (const row of table.rows) {
+    const component = (row[componentIdx] ?? "").trim();
+    const weight = (row[weightIdx] ?? "").trim();
+    if (component.length >= 2 && weight.length >= 1) parts.push(`${component} ${weight}`);
+  }
+  if (parts.length < 2) return null;
+  return { value: parts.slice(0, 12).join("; "), provenance: "source_stated" };
+}
+function extractCourseMetadata(md, html, meta, tables, sourceUrl) {
+  const result = {};
+  const channels = [];
+  const additional = [];
+  const jsonLd = extractJsonLdCourses(html);
+  const primary = jsonLd[0];
+  if (primary) {
+    channels.push("json_ld");
+    const inst = jsonLdText(primary["provider"]) ?? jsonLdText(primary["educationalProvider"]);
+    if (inst && !result.institution?.value) result.institution = { value: inst, provenance: "source_stated", sourceUrl };
+    const level = jsonLdText(primary["educationalLevel"]);
+    if (level && !result.academicLevel?.value) result.academicLevel = { value: level, provenance: "source_stated", sourceUrl };
+    const objectives = primary["teaches"] ?? primary["learningOutcome"];
+    if (Array.isArray(objectives)) {
+      result.learningObjectives ??= { value: [], provenance: "source_stated" };
+      for (const o of objectives) {
+        const t = jsonLdText(o);
+        if (t) result.learningObjectives.value.push(t);
+      }
+    }
+    const offers = primary["offers"];
+    if (offers && typeof offers === "object" && !Array.isArray(offers)) {
+      const price = offers["price"];
+      const currency = offers["priceCurrency"];
+      if ((typeof price === "string" || typeof price === "number") && !result.fee?.value) {
+        result.fee = { value: `${currency ?? ""}${price}`, provenance: "source_stated", sourceUrl };
+        result.isFree = { value: Number(price) === 0 || price === "0", provenance: "derived", sourceUrl };
+      }
+    }
+  }
+  if (meta) {
+    channels.push("meta");
+    if (meta.keywords?.length) {
+      result.keywords = { value: meta.keywords.slice(0, 15), provenance: "source_stated" };
+    }
+    if (meta.canonicalUrl) {
+      result.canonicalUrl = { value: meta.canonicalUrl, provenance: "source_stated" };
+    }
+    const ogModified = meta.openGraph?.["modified_time"] ?? meta.openGraph?.["updated_time"];
+    if (ogModified) {
+      const d = parseDate(ogModified);
+      if (d) result.lastUpdated = { value: d, provenance: "source_stated" };
+    }
+  }
+  const labelMatches = extractLabeledMarkdown(md, sourceUrl);
+  if (labelMatches.length > 0) channels.push("markdown_labels");
+  for (const match of labelMatches) {
+    const known = LABEL_SYNONYMS.some((s) => s.re.test(""));
+    void known;
+    applyLabel(result, match);
+  }
+  for (const table of tables) {
+    const grading = gradingFromTable(table);
+    if (grading && !result.gradingPolicy?.value) {
+      result.gradingPolicy = { ...grading, sourceUrl };
+      if (!channels.includes("table")) channels.push("table");
+    }
+  }
+  for (const line of md.split(/\r?\n/)) {
+    const m = line.trim().match(/^\*\*([^*:]{3,40}):\*\*\s*(.{2,200})$/);
+    if (!m) continue;
+    const label = m[1].trim();
+    const alreadyKnown = LABEL_SYNONYMS.some((s) => s.re.test(label));
+    if (!alreadyKnown && !/^(home|menu|search|log ?in|sign ?up|share|print|edit)/i.test(label)) {
+      additional.push({ label, value: m[2].trim(), provenance: "source_stated", sourceUrl });
+      if (additional.length >= 20) break;
+    }
+  }
+  const empty = (v) => ({ value: v, provenance: "unknown" });
+  return {
+    subtitle: result.subtitle ?? empty(null),
+    courseCode: result.courseCode ?? empty(null),
+    institution: result.institution ?? empty(null),
+    department: result.department ?? empty(null),
+    subject: result.subject ?? empty(null),
+    keywords: result.keywords ?? empty([]),
+    canonicalUrl: result.canonicalUrl ?? empty(null),
+    lastUpdated: result.lastUpdated ?? empty(null),
+    academicLevel: result.academicLevel ?? empty(null),
+    difficulty: result.difficulty ?? empty(null),
+    prerequisites: result.prerequisites ?? empty(null),
+    learningObjectives: result.learningObjectives ?? empty([]),
+    instructors: result.instructors ?? empty([]),
+    requiredTextbooks: result.requiredTextbooks ?? empty([]),
+    totalDuration: result.totalDuration ?? empty(null),
+    weeksCount: result.weeksCount ?? empty(null),
+    modulesCount: empty(null),
+    lessonsCount: empty(null),
+    weeklyWorkload: result.weeklyWorkload ?? empty(null),
+    startDate: result.startDate ?? empty(null),
+    endDate: result.endDate ?? empty(null),
+    deliveryMode: result.deliveryMode ?? empty(null),
+    pacing: result.pacing ?? empty(null),
+    certificate: result.certificate ?? empty(null),
+    credits: result.credits ?? empty(null),
+    assessmentSummary: result.assessmentSummary ?? empty(null),
+    gradingPolicy: result.gradingPolicy ?? empty(null),
+    fee: result.fee ?? empty(null),
+    isFree: result.isFree ?? empty(null),
+    additionalMetadata: additional.slice(0, 20),
+    channels
+  };
+}
+
+// read-course-page.mts
 var MAX_RESPONSE_BYTES = 2e6;
 var TOTAL_TIMEOUT_MS = 12e3;
 var MAX_REDIRECTS = 3;
@@ -1471,6 +2191,13 @@ function checkRateLimit(uid) {
   entry.count += 1;
   return true;
 }
+function parseTotalDurationMinutes(phrase) {
+  const m = phrase.match(/(\d{1,3}(?:\.\d)?)\s*(hours?|hrs|minutes?|mins)\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return m[2].toLowerCase().startsWith("h") ? Math.round(n * 60) : Math.round(n);
+}
 function unifiedToResponse(meta) {
   const syllabusFound = meta.modules.value.length + meta.lessons.value.length + meta.learningObjectives.value.length > 0;
   const message = syllabusFound ? "Course page retrieved. Course information is ready for review." : "Course information was retrieved, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.";
@@ -1634,31 +2361,66 @@ async function handler(request) {
     });
   }
   const firecrawlResult = await extractWithFirecrawl(url.toString());
-  if (firecrawlResult.ok && (firecrawlResult.title || firecrawlResult.description)) {
-    const landingStructure = extractStructureFromMarkdown(firecrawlResult.markdown ?? "");
-    const retrievedPages = [
-      { url: url.toString(), structure: landingStructure }
-    ];
-    let syllabusNote = "";
-    if (landingStructure.modules.length === 0 && (firecrawlResult.links?.length ?? 0) > 0) {
-      const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 2);
+  if (firecrawlResultProcessable(firecrawlResult)) {
+    const parsePage = (fetch2, pageUrl) => ({
+      url: pageUrl,
+      finalUrl: fetch2.sourceMetadata?.sourceUrl ?? pageUrl,
+      fetch: fetch2,
+      markdown: fetch2.markdown ?? "",
+      html: fetch2.html ?? "",
+      tables: extractHtmlTables(fetch2.html ?? ""),
+      structure: extractStructureFromMarkdown(fetch2.markdown ?? "", fetch2.html),
+      structural: false,
+      novelFractionValue: 1
+    });
+    const retrievedPages = [];
+    const landingPage = parsePage(firecrawlResult, url.toString());
+    landingPage.structural = landingPage.structure.modules.length > 0 || landingPage.structure.orphanLessons.length >= 2;
+    retrievedPages.push(landingPage);
+    const discoveryNotes = [];
+    let metadataOnlyPages = 0;
+    if ((firecrawlResult.links?.length ?? 0) > 0) {
+      const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 6);
       for (const candidate of candidates) {
         if (retrievedPages.length >= 5) break;
         const dest = validateDestination(candidate.url);
         if (!dest.ok) continue;
         const candidateFetch = await extractWithFirecrawl(candidate.url);
-        if (!candidateFetch.ok || !candidateFetch.markdown) continue;
-        const candidateStructure = extractStructureFromMarkdown(candidateFetch.markdown);
-        if (candidateStructure.modules.length === 0 && candidateStructure.orphanLessons.length < 3) continue;
+        if (!firecrawlResultProcessable(candidateFetch)) continue;
+        const page = parsePage(candidateFetch, candidate.url);
         const existingText = retrievedPages.map((p) => p.structure.acceptedLines.join(" ")).join(" ");
-        const candidateText = candidateStructure.acceptedLines.join(" ");
-        if (novelFraction(candidateText, existingText) < 0.15) continue;
-        retrievedPages.push({ url: candidate.url, structure: candidateStructure });
-        syllabusNote = ` Syllabus retrieved from ${candidate.url} (link: "${candidate.anchorText}").`;
-        break;
+        page.novelFractionValue = novelFraction(page.structure.acceptedLines.join(" "), existingText);
+        if (page.novelFractionValue < 0.15) continue;
+        page.structural = page.structure.modules.length > 0 || page.structure.orphanLessons.length >= 2;
+        if (!page.structural) metadataOnlyPages += 1;
+        retrievedPages.push(page);
+        discoveryNotes.push(`"${candidate.anchorText}" \u2192 ${candidate.url}${page.structural ? "" : " (metadata only)"}`);
+        if (retrievedPages.length >= 5) break;
       }
     }
-    const merged = mergeStructures(retrievedPages.map((p) => ({ structure: p.structure, sourceUrl: p.url })));
+    const syllabusNote = discoveryNotes.length > 0 ? ` Syllabus pages retrieved: ${discoveryNotes.join("; ")}.` : "";
+    const merged = mergeStructures(
+      retrievedPages.filter((p) => p.structural).map((p) => ({ structure: p.structure, sourceUrl: p.url }))
+    );
+    const allTables = retrievedPages.flatMap((p) => p.tables);
+    const combinedMarkdown = retrievedPages.map((p) => p.markdown).join("\n\n");
+    const combinedHtml = retrievedPages.map((p) => p.html).join("\n");
+    const courseMetadata = extractCourseMetadata(
+      combinedMarkdown || (firecrawlResult.markdown ?? ""),
+      combinedHtml || (firecrawlResult.html ?? ""),
+      {
+        keywords: firecrawlResult.sourceMetadata?.keywords,
+        canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? void 0,
+        openGraph: firecrawlResult.sourceMetadata?.openGraph
+      },
+      allTables,
+      url.toString()
+    );
+    const pageSources = retrievedPages.map((p) => ({
+      url: p.url,
+      structural: p.structural,
+      novelFraction: Math.round(p.novelFractionValue * 100) / 100
+    }));
     const moduleTitles = merged.modules.map((m) => m.title);
     const lessonTitles = merged.modules.flatMap((m) => m.lessons.map(
       (l) => l.durationMinutes !== null ? `${l.title} (${l.durationMinutes} min)` : l.title
@@ -1672,11 +2434,24 @@ async function handler(request) {
       content: {
         title: { value: firecrawlResult.title, provenance: "permitted_public_metadata" },
         description: { value: firecrawlResult.description, provenance: "permitted_public_metadata" },
-        instructors: { value: [], provenance: "unverified" },
-        institution: { value: firecrawlResult.provider, provenance: "permitted_public_metadata" },
+        instructors: {
+          value: courseMetadata.instructors.value,
+          provenance: courseMetadata.instructors.value.length ? "permitted_public_metadata" : "unverified"
+        },
+        institution: {
+          value: courseMetadata.institution.value ?? firecrawlResult.provider,
+          provenance: courseMetadata.institution.value ?? firecrawlResult.provider ? "permitted_public_metadata" : "unverified"
+        },
         language: { value: firecrawlResult.language, provenance: "permitted_public_metadata" },
-        durationMinutes: { value: null, provenance: "unverified" },
-        learningObjectives: { value: [], provenance: "unverified" },
+        durationMinutes: {
+          // Only explicit statements produce a duration — never an invention.
+          value: courseMetadata.totalDuration.value ? parseTotalDurationMinutes(courseMetadata.totalDuration.value) : null,
+          provenance: courseMetadata.totalDuration.value ? "permitted_public_metadata" : "unverified"
+        },
+        learningObjectives: {
+          value: courseMetadata.learningObjectives.value.slice(0, 12),
+          provenance: courseMetadata.learningObjectives.value.length ? "permitted_public_metadata" : "unverified"
+        },
         modules: {
           value: moduleTitles,
           provenance: moduleTitles.length ? "permitted_public_metadata" : "unverified"
@@ -1701,8 +2476,12 @@ async function handler(request) {
           })),
           sources: merged.sources,
           pagesRetrieved: retrievedPages.length,
+          pageSources,
+          usage: firecrawlUsageSnapshot(),
           creditsUsed: firecrawlResult.creditsUsed ?? null
         },
+        courseMetadata,
+        additionalMetadata: courseMetadata.additionalMetadata,
         aiProcessingPermitted: false,
         dataUsePermission: "unverified",
         permissions: {

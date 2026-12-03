@@ -313,12 +313,61 @@ export default function CourseWizardPage() {
     const provider = sessionStorage.getItem('learnflow-intake-provider');
 
     if (sourceParam === 'url_reference' && url) {
-      setDraft((d) => ({
-        ...d,
-        sourceType: 'url_reference',
-        sourceUrl: url,
-        provider: provider ? { value: provider, provenance: 'derived' } : d.provider,
-      }));
+      // Phase 5E.1 §2/§5: apply the full retrieval payload carried from the
+      // Course Link intake (identity + metadata + outline) — automatic
+      // population, prefill-only.
+      const rawMeta = sessionStorage.getItem('learnflow-intake-url-metadata');
+      setDraft((d) => {
+        let next: CourseDraft = {
+          ...d,
+          sourceType: 'url_reference',
+          sourceUrl: url,
+          provider: provider ? { value: provider, provenance: 'derived' } : d.provider,
+        };
+        if (rawMeta) {
+          try {
+            const m = JSON.parse(rawMeta) as {
+              title: string | null;
+              description: string | null;
+              language: string | null;
+              provider: string | null;
+              institution: string | null;
+              retrievalMethod: string;
+              retrievedAt: string | null;
+              draftOutline?: { modules: { title: string; lessons: { title: string; durationMinutes: number | null }[] }[]; sources: string[] };
+              courseMetadata?: CourseMetadata;
+              additionalMetadata?: AdditionalMetadataEntry[];
+            };
+            if (m.draftOutline && m.draftOutline.modules.length > 0) {
+              next = validateCourseDraft({
+                ...next,
+                importNote: `Syllabus auto-imported from ${url} via ${m.retrievalMethod}. Review every module and lesson against the source before saving.`,
+                modules: buildOutlineModules(m.draftOutline.modules, url),
+                assumptions: [
+                  'Module and lesson titles come from the retrieved syllabus page(s): ' + m.draftOutline.sources.join(', '),
+                  'Durations are kept only where the source stated them; everything else stays unknown.',
+                ],
+              });
+            }
+            next = prefillFromCourseMetadata(
+              next,
+              m.courseMetadata,
+              m.additionalMetadata,
+              url,
+              {
+                title: m.title,
+                description: m.description,
+                language: m.language,
+                provider: m.provider,
+                institution: m.institution,
+              },
+            );
+          } catch {
+            // malformed handoff metadata: keep the plain url_reference draft
+          }
+        }
+        return validateCourseDraft(next);
+      });
       setStep(1);
     } else if (sourceParam === 'pdf') {
       setDraft((d) => ({ ...d, sourceType: 'pdf', sourceDocumentName: docName }));

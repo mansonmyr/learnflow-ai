@@ -23,6 +23,7 @@ export function CourseLinkIntake() {
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
   const [error, setError] = useState<{ title: string; message: string } | null>(null);
+  const [reader, setReader] = useState<Awaited<ReturnType<typeof readCoursePage>> | null>(null);
   const [result, setResult] = useState<{
     title: string | null;
     description: string | null;
@@ -77,6 +78,7 @@ export function CourseLinkIntake() {
     try {
       const reader = await readCoursePage(safety.url.toString(), (s) => setStage(s));
       if (reader.ok) {
+        setReader(reader);
         setResult({
           title: reader.metadata.title,
           description: reader.metadata.description,
@@ -119,6 +121,24 @@ export function CourseLinkIntake() {
       sessionStorage.setItem('learnflow-intake-text', text);
       sessionStorage.setItem('learnflow-intake-doc-name', `Course page: ${result.url}`);
     }
+    // Phase 5E.1 §2/§5: carry the FULL reader result so the wizard can
+    // auto-populate identity fields + metadata + outline without a second
+    // retrieval. (Previously this handoff dropped everything except the
+    // URL, so the wizard form arrived empty.)
+    if (reader) {
+      sessionStorage.setItem('learnflow-intake-url-metadata', JSON.stringify({
+        title: reader.metadata.title,
+        description: reader.metadata.description,
+        language: reader.metadata.language,
+        provider: reader.metadata.provider,
+        institution: reader.metadata.institution,
+        retrievalMethod: reader.metadata.retrievalMethod,
+        retrievedAt: reader.metadata.retrievedAt,
+        draftOutline: reader.metadata.draftOutline,
+        courseMetadata: reader.metadata.courseMetadata,
+        additionalMetadata: reader.metadata.additionalMetadata,
+      }));
+    }
     // Wizard hydrates via ?source= param + sessionStorage (same channel as
     // screenshot/PDF intake).
     navigate('/courses/new/wizard?source=url_reference');
@@ -146,6 +166,7 @@ export function CourseLinkIntake() {
             setError(null);
             setPolicyMessage(null);
             setResult(null);
+            setReader(null);
           }}
           disabled={busy}
         />

@@ -539,6 +539,18 @@ var PROVIDER_ADAPTERS = [
   OPENEDX_ADAPTER
 ];
 
+// scraperAdapters.ts
+function env(name) {
+  return process.env[name];
+}
+var schedulerState = {
+  timestamps: [],
+  inFlight: 0,
+  maxRpm: Number(env("FIRECRAWL_MAX_RPM")) || 10,
+  maxConcurrency: Number(env("FIRECRAWL_MAX_CONCURRENCY")) || 2
+};
+var SCRAPE_CACHE_TTL_MS = 10 * 60 * 1e3;
+
 // read-course-page.mts
 var READER_CACHE_TTL_MS = 10 * 60 * 1e3;
 var RATE_LIMIT_WINDOW_MS = 60 * 60 * 1e3;
@@ -584,18 +596,18 @@ function isPrivateAddress(hostname) {
 }
 
 // web-research.mts
-function env(name) {
+function env2(name) {
   return process.env[name];
 }
 function firecrawlBaseUrl() {
-  const key = env("FIRECRAWL_API_KEY");
-  const url = env("FIRECRAWL_API_URL");
+  const key = env2("FIRECRAWL_API_KEY");
+  const url = env2("FIRECRAWL_API_URL");
   if (url) return url.replace(/\/$/, "");
   if (key) return "https://api.firecrawl.dev";
   return null;
 }
 function firecrawlKey() {
-  return env("FIRECRAWL_API_KEY");
+  return env2("FIRECRAWL_API_KEY");
 }
 var RESEARCH_LIMITS = {
   MAX_SEARCH_RESULTS: 10,
@@ -608,9 +620,9 @@ var RESEARCH_LIMITS = {
 };
 var adminReady = false;
 function ensureAdmin() {
-  const projectId = env("FIREBASE_SERVICE_ACCOUNT_PROJECT_ID");
-  const clientEmail = env("FIREBASE_SERVICE_ACCOUNT_CLIENT_EMAIL");
-  const privateKey = env("FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY");
+  const projectId = env2("FIREBASE_SERVICE_ACCOUNT_PROJECT_ID");
+  const clientEmail = env2("FIREBASE_SERVICE_ACCOUNT_CLIENT_EMAIL");
+  const privateKey = env2("FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY");
   if (!projectId || !clientEmail || !privateKey) return false;
   if (getApps2().length === 0) {
     initializeApp2({ credential: cert2({ projectId, clientEmail, privateKey }) });
