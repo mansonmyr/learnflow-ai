@@ -125,7 +125,7 @@ export function CourseLinkIntake() {
     // auto-populate identity fields + metadata + outline without a second
     // retrieval. (Previously this handoff dropped everything except the
     // URL, so the wizard form arrived empty.)
-    if (reader) {
+    if (reader && reader.ok) {
       sessionStorage.setItem('learnflow-intake-url-metadata', JSON.stringify({
         title: reader.metadata.title,
         description: reader.metadata.description,

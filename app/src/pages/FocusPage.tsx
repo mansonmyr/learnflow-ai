@@ -47,7 +47,6 @@ export default function FocusPage() {
     customBreakMin,
     setCustomBreakMin,
     focusMinutes,
-    breakMinutes,
     longBreakMin,
     startFocus,
     pauseResume,

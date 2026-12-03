@@ -23,7 +23,6 @@ import {
 
 import { useAuth } from '../auth/AuthContext';
 import {
-  CYCLES_BEFORE_LONG_BREAK,
   LONG_BREAK_DEFAULT_MIN,
   PRESETS,
   isExpired,
