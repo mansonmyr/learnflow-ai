@@ -289,15 +289,22 @@ const schedulerState = {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Serialized reservation: callers chain onto a single promise, so capacity
- *  is rechecked and reserved by one caller at a time — no thundering herd. */
+ *  is rechecked and reserved by one caller at a time — no thundering herd.
+ *  The concurrency slot is reserved ATOMICALLY inside the ticket (checked
+ *  AND incremented in the same serialized section) and released exactly
+ *  once by the caller's finally block — including on fetch errors/aborts. */
 function acquireSchedulerSlot(): Promise<void> {
   const ticket = schedulerState.chain.then(async () => {
-    // Concurrency gate (rechecked INSIDE the serialized section).
+    // Concurrency gate (rechecked INSIDE the serialized section), then the
+    // slot is reserved here — the check+increment pair is atomic because
+    // only one ticket runs at a time.
     while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
       await sleep(120);
     }
+    schedulerState.inFlight += 1;
     // Rate gate: keep only the last 60s of request timestamps; recheck
-    // after waiting, then reserve.
+    // after waiting, then reserve. The slot is already held, so the RPM
+    // wait happens while occupying one of the allowed concurrent slots.
     for (;;) {
       const now = Date.now();
       schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 60_000);
@@ -314,7 +321,18 @@ function acquireSchedulerSlot(): Promise<void> {
 }
 
 function releaseSchedulerSlot(): void {
+  // Paired with the atomic increment inside acquireSchedulerSlot's ticket.
   schedulerState.inFlight = Math.max(0, schedulerState.inFlight - 1);
+}
+
+/** Test hook: current occupied concurrency slots. */
+export function schedulerInFlightForTest(): number {
+  return schedulerState.inFlight;
+}
+
+/** Test hook: scheduler configuration actually in force. */
+export function schedulerLimitsForTest(): { maxConcurrency: number; maxRpm: number } {
+  return { maxConcurrency: schedulerState.maxConcurrency, maxRpm: schedulerState.maxRpm };
 }
 
 /** Shared in-flight dedup: identical URLs across concurrent operations share
@@ -344,6 +362,10 @@ function resetScrapeCacheForTest(): void {
 export async function extractWithFirecrawl(
   targetUrl: string,
   fetchFn: typeof fetch = fetch,
+  /** 5E.2 deploy fix 4: absolute epoch-ms deadline for THIS scrape — bounds
+   *  scheduler waiting, retries and the fetch itself (AbortSignal). When
+   *  exceeded, a deadline_exceeded failure is returned; never waits past it. */
+  deadline?: number,
 ): Promise<ScraperExtractionResult> {
   const apiKey = env('FIRECRAWL_API_KEY');
   const baseUrl = env('FIRECRAWL_API_URL') || (apiKey ? 'https://api.firecrawl.dev' : '');
@@ -384,7 +406,7 @@ export async function extractWithFirecrawl(
   const inFlight = inFlightScrapes.get(cacheKey);
   if (inFlight) return inFlight;
 
-  const run = scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, 2);
+  const run = scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, 2, deadline);
   inFlightScrapes.set(cacheKey, run);
   const settled = await run.finally(() => inFlightScrapes.delete(cacheKey));
   if (settled.ok) scrapeCache.set(cacheKey, { result: settled, at: Date.now() });
@@ -397,6 +419,7 @@ async function scrapeWithRetry(
   baseUrl: string,
   apiKey: string | undefined,
   maxAttempts: number,
+  deadline?: number,
 ): Promise<ScraperExtractionResult> {
   const endpoint = `${baseUrl.replace(/\/$/, '')}/v2/scrape`;
   const headers: Record<string, string> = {
@@ -406,12 +429,18 @@ async function scrapeWithRetry(
     headers.Authorization = `Bearer ${apiKey}`;
   }
 
-  // Total wall-clock budget for THIS URL, including retries: the Netlify
-  // function budget is ~10s of usable time; leaving 4s for the rest of the
-  // pipeline. Retry-After waits beyond this budget surface as rate_limited.
-  const deadline = Date.now() + 16_000;
+  // Total wall-clock budget for THIS URL, including retries: the caller's
+  // overall intake deadline (5E.2 deploy fix 4) caps everything; otherwise
+  // a 16s per-URL default applies. Retry-After waits beyond this budget
+  // surface as structured rate_limited results.
+  const urlDeadline = Date.now() + 16_000;
+  const effectiveDeadline = deadline && deadline < urlDeadline ? deadline : urlDeadline;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // 5E.2 deploy fix 4: never launch a request after the overall deadline.
+    if (Date.now() >= effectiveDeadline) {
+      return failureResult(classifyFailure(null, null, targetUrl, null, 'Intake deadline reached before this request could start'));
+    }
     await acquireSchedulerSlot();
     firecrawlUsage.invocations += 1;
     let response: Response;
@@ -425,9 +454,12 @@ async function scrapeWithRetry(
           onlyMainContent: false,
           timeout: 15_000,
         }),
-        signal: AbortSignal.timeout(20_000),
+        signal: deadline
+          ? AbortSignal.timeout(Math.max(1_000, deadline - Date.now()))
+          : AbortSignal.timeout(20_000),
       });
     } catch (err) {
+      // 5E.2 deploy fix: release exactly once on errors AND aborts.
       releaseSchedulerSlot();
       firecrawlUsage.failures += 1;
       const msg = err instanceof Error ? err.message : String(err);
@@ -452,7 +484,7 @@ async function scrapeWithRetry(
       // only transient failures; never request while told to wait.
       if (info.transient && attempt < maxAttempts) {
         const waitMs = retryAfter?.ms ?? exponentialBackoffMs(attempt);
-        if (Date.now() + waitMs <= deadline) {
+        if (Date.now() + waitMs <= effectiveDeadline) {
           if (retryAfter) await sleep(waitMs);
           else await sleep(exponentialBackoffMs(attempt));
           firecrawlUsage.retries += 1;

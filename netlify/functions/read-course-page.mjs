@@ -753,21 +753,31 @@ var schedulerState = {
   timestamps: [],
   inFlight: 0,
   maxRpm: Number(env("FIRECRAWL_MAX_RPM")) || 10,
-  maxConcurrency: Number(env("FIRECRAWL_MAX_CONCURRENCY")) || 2
+  maxConcurrency: Number(env("FIRECRAWL_MAX_CONCURRENCY")) || 2,
+  /** 5E.2 P2: serialized reservation queue. Concurrent callers used to poll
+   *  and wake together, bursting past the RPM limit. Now exactly ONE waiter
+   *  holds the reservation ticket at a time: it rechecks capacity after its
+   *  wait, reserves (timestamps.push), and hands the ticket on. */
+  chain: Promise.resolve()
 };
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function acquireSchedulerSlot() {
-  while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
-    await sleep(120);
-  }
-  schedulerState.inFlight += 1;
-  const now = Date.now();
-  schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 6e4);
-  if (schedulerState.timestamps.length >= schedulerState.maxRpm) {
-    const waitMs = 6e4 - (now - schedulerState.timestamps[0]) + 25;
-    if (waitMs > 0) await sleep(waitMs);
-  }
-  schedulerState.timestamps.push(Date.now());
+function acquireSchedulerSlot() {
+  const ticket = schedulerState.chain.then(async () => {
+    while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
+      await sleep(120);
+    }
+    schedulerState.inFlight += 1;
+    for (; ; ) {
+      const now = Date.now();
+      schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 6e4);
+      if (schedulerState.timestamps.length < schedulerState.maxRpm) break;
+      const waitMs = 6e4 - (now - schedulerState.timestamps[0]) + 25;
+      if (waitMs > 0) await sleep(waitMs);
+    }
+    schedulerState.timestamps.push(Date.now());
+  });
+  schedulerState.chain = ticket.catch(() => void 0);
+  return ticket;
 }
 function releaseSchedulerSlot() {
   schedulerState.inFlight = Math.max(0, schedulerState.inFlight - 1);
@@ -775,7 +785,7 @@ function releaseSchedulerSlot() {
 var inFlightScrapes = /* @__PURE__ */ new Map();
 var scrapeCache = /* @__PURE__ */ new Map();
 var SCRAPE_CACHE_TTL_MS = 10 * 60 * 1e3;
-async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
+async function extractWithFirecrawl(targetUrl, fetchFn = fetch, deadline) {
   const apiKey = env("FIRECRAWL_API_KEY");
   const baseUrl = env("FIRECRAWL_API_URL") || (apiKey ? "https://api.firecrawl.dev" : "");
   if (!baseUrl) {
@@ -810,13 +820,13 @@ async function extractWithFirecrawl(targetUrl, fetchFn = fetch) {
   }
   const inFlight = inFlightScrapes.get(cacheKey2);
   if (inFlight) return inFlight;
-  const run = scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, 2);
+  const run = scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, 2, deadline);
   inFlightScrapes.set(cacheKey2, run);
   const settled = await run.finally(() => inFlightScrapes.delete(cacheKey2));
   if (settled.ok) scrapeCache.set(cacheKey2, { result: settled, at: Date.now() });
   return settled;
 }
-async function scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, maxAttempts) {
+async function scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, maxAttempts, deadline) {
   const endpoint = `${baseUrl.replace(/\/$/, "")}/v2/scrape`;
   const headers = {
     "Content-Type": "application/json"
@@ -824,8 +834,12 @@ async function scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, maxAttempts)
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
-  const deadline = Date.now() + 16e3;
+  const urlDeadline = Date.now() + 16e3;
+  const effectiveDeadline = deadline && deadline < urlDeadline ? deadline : urlDeadline;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (Date.now() >= effectiveDeadline) {
+      return failureResult(classifyFailure(null, null, targetUrl, null, "Intake deadline reached before this request could start"));
+    }
     await acquireSchedulerSlot();
     firecrawlUsage.invocations += 1;
     let response;
@@ -839,7 +853,7 @@ async function scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, maxAttempts)
           onlyMainContent: false,
           timeout: 15e3
         }),
-        signal: AbortSignal.timeout(2e4)
+        signal: deadline ? AbortSignal.timeout(Math.max(1e3, deadline - Date.now())) : AbortSignal.timeout(2e4)
       });
     } catch (err) {
       releaseSchedulerSlot();
@@ -863,7 +877,7 @@ async function scrapeWithRetry(targetUrl, fetchFn, baseUrl, apiKey, maxAttempts)
       );
       if (info.transient && attempt < maxAttempts) {
         const waitMs = retryAfter?.ms ?? exponentialBackoffMs(attempt);
-        if (Date.now() + waitMs <= deadline) {
+        if (Date.now() + waitMs <= effectiveDeadline) {
           if (retryAfter) await sleep(waitMs);
           else await sleep(exponentialBackoffMs(attempt));
           firecrawlUsage.retries += 1;
@@ -1113,6 +1127,371 @@ ${boundedText}`
       error: err instanceof Error ? err.message : "LLM Scraper failed"
     };
   }
+}
+
+// courseMetadata.ts
+var LABEL_SYNONYMS = [
+  // Duration & scheduling (before generic "hours" catches)
+  { field: "weeklyWorkload", re: /^(weekly workload|workload|study time|time commitment|effort|hours per week|weekly hours|contact hours|weekly schedule)\b/i },
+  { field: "totalDuration", re: /^(course length|length|duration|total duration|total study hours|estimated time|course duration)\b/i },
+  { field: "weeksCount", re: /^(weeks|number of weeks|weeks long)\b/i },
+  { field: "startDate", re: /^(start date|begins|start|enrollment starts|course start)\b/i },
+  { field: "endDate", re: /^(end date|ends|finish date)\b/i },
+  // Academic
+  { field: "prerequisites", re: /^(prerequisites?|pre-?req|required (knowledge|background)|prerequisite knowledge|recommended (background|prior knowledge))\b/i },
+  { field: "learningObjectives", re: /^(learning (objectives|goals|outcomes)|what you.?ll learn|objectives)\b/i },
+  { field: "instructors", re: /^(instructors?|taught by|lecturers?|professors?|teacher)\b/i },
+  { field: "requiredTextbooks", re: /^(required (text|textbook|reading|materials)|textbooks?|recommended readings?)\b/i },
+  { field: "academicLevel", re: /^(level|academic level|course level)\b/i },
+  { field: "difficulty", re: /^(difficulty|beginner|intermediate|advanced)\b/i },
+  { field: "department", re: /^(department|faculty|school of)\b/i },
+  { field: "subject", re: /^(subject|discipline|category|topic area)\b/i },
+  { field: "courseCode", re: /^(course (code|number|id)|catalog (number|code))\b/i },
+  // Delivery & enrolment
+  { field: "pacing", re: /^(pacing|self[- ]paced|schedule type|learning type)\b/i },
+  { field: "deliveryMode", re: /^(format|delivery|mode of study|online|in[- ]person)\b/i },
+  { field: "certificate", re: /^(certificate|certification)\b/i },
+  { field: "credits", re: /^(credits?|credit hours?|units? offered|ects)\b/i },
+  // Assessment
+  { field: "assessmentSummary", re: /^(assessment|evaluation|assessments)\b/i },
+  { field: "gradingPolicy", re: /^(grading (policy|scheme)|grade breakdown|grading)\b/i },
+  // Financial
+  { field: "fee", re: /^(fee|cost|price|tuition|course fee)\b/i },
+  { field: "isFree", re: /^(free|cost)\b/i }
+];
+function extractLabeledMarkdown(md, sourceUrl) {
+  const matches = [];
+  const lines = md.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.length > 400) continue;
+    const patterns = [
+      /^\*\*([^*:]{3,40})\**\s*[:\-]\s*(.+)$/,
+      /^#{2,4}\s+\**([^*]{3,40})\**\s*$/,
+      /^\|?\s*\*?\*?([^*|:]{3,40})\*?\*?\s*\|\s*([^|]{2,300})\|?\s*$/
+    ];
+    for (const re of patterns) {
+      const m = line.match(re);
+      if (!m || m[2] === void 0) continue;
+      const label = m[1].trim();
+      const value = m[2].replace(/\*\*/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim();
+      if (!label || !value || value.length < 1 || value.length > 300) continue;
+      if (/^(home|menu|search|log ?in|sign ?up|share|print|edit|history|donate)/i.test(label)) break;
+      for (const syn of LABEL_SYNONYMS) {
+        if (syn.re.test(label)) {
+          matches.push({ field: syn.field, value, provenance: "source_stated", sourceUrl });
+          break;
+        }
+      }
+      break;
+    }
+  }
+  return matches;
+}
+function parseDurationPhrase(text) {
+  const m = text.match(/\b(\d{1,3}(?:\.\d)?)\s*(weeks?|months?|days?|hours?|hrs|minutes?|mins)\b/i);
+  return m ? `${m[1]} ${m[2].toLowerCase()}` : null;
+}
+function parseWeeks(text) {
+  const m = text.match(/\b(\d{1,2})\s*weeks?\b/i);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) && n > 0 && n <= 60 ? n : null;
+}
+function parseDate(text) {
+  const iso = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (iso) return iso[1];
+  const written = text.match(/\b([A-Z][a-z]+ \d{1,2},? \d{4})\b/);
+  if (written) {
+    const d = new Date(written[1].replace(",", ""));
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  return null;
+}
+function applyLabel(target, match) {
+  const v = match.value;
+  const src = match.sourceUrl;
+  switch (match.field) {
+    case "weeklyWorkload":
+      if (!target.weeklyWorkload?.value) {
+        const d = parseDurationPhrase(v);
+        if (d) target.weeklyWorkload = { value: d, provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "totalDuration":
+      if (!target.totalDuration?.value) {
+        const d = parseDurationPhrase(v);
+        if (d) target.totalDuration = { value: d, provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "weeksCount":
+      if (!target.weeksCount?.value) {
+        const n = parseWeeks(v) ?? (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 60 ? Number(v) : null);
+        if (n !== null) target.weeksCount = { value: n, provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "startDate":
+      if (!target.startDate?.value) {
+        const d = parseDate(v);
+        if (d) target.startDate = { value: d, provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "endDate":
+      if (!target.endDate?.value) {
+        const d = parseDate(v);
+        if (d) target.endDate = { value: d, provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "prerequisites":
+      if (!target.prerequisites?.value && v.length >= 3) {
+        target.prerequisites = { value: v.slice(0, 500), provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "learningObjectives":
+      target.learningObjectives ??= { value: [], provenance: "source_stated", sourceUrl: src };
+      if (v.length >= 3 && v.length <= 200) target.learningObjectives.value.push(v);
+      break;
+    case "instructors":
+      target.instructors ??= { value: [], provenance: "source_stated", sourceUrl: src };
+      if (v.length >= 2 && v.length <= 120) target.instructors.value.push(v);
+      break;
+    case "requiredTextbooks":
+      target.requiredTextbooks ??= { value: [], provenance: "source_stated", sourceUrl: src };
+      if (v.length >= 3 && v.length <= 200) target.requiredTextbooks.value.push(v);
+      break;
+    case "academicLevel":
+    case "difficulty":
+      if (!target.difficulty?.value && /^(beginner|intermediate|advanced|introductory|undergraduate|graduate|intro)/i.test(v)) {
+        target.difficulty = { value: v.slice(0, 60), provenance: "source_stated", sourceUrl: src };
+      } else if (!target.academicLevel?.value && v.length <= 80) {
+        target.academicLevel = { value: v.slice(0, 80), provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "department":
+      if (!target.department?.value && v.length <= 120) target.department = { value: v, provenance: "source_stated", sourceUrl: src };
+      break;
+    case "subject":
+      if (!target.subject?.value && v.length <= 80) target.subject = { value: v, provenance: "source_stated", sourceUrl: src };
+      break;
+    case "courseCode":
+      if (!target.courseCode?.value && /^[A-Z]{2,4}[\s.-]?\d{2,4}[A-Z]?$/i.test(v.trim())) {
+        target.courseCode = { value: v.trim(), provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "pacing":
+      if (!target.pacing?.value && /self.?paced|instructor.?led|cohort/i.test(v)) {
+        target.pacing = { value: /self.?paced/i.test(v) ? "Self-paced" : "Instructor-led", provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "deliveryMode":
+      if (!target.deliveryMode?.value && v.length <= 80) target.deliveryMode = { value: v.slice(0, 80), provenance: "source_stated", sourceUrl: src };
+      break;
+    case "certificate":
+      if (!target.certificate?.value && v.length <= 120) target.certificate = { value: v.slice(0, 120), provenance: "source_stated", sourceUrl: src };
+      break;
+    case "credits":
+      if (!target.credits?.value && /\d/.test(v) && v.length <= 40) target.credits = { value: v.slice(0, 40), provenance: "source_stated", sourceUrl: src };
+      break;
+    case "assessmentSummary":
+      if (!target.assessmentSummary?.value && v.length >= 3) target.assessmentSummary = { value: v.slice(0, 500), provenance: "source_stated", sourceUrl: src };
+      break;
+    case "gradingPolicy":
+      if (!target.gradingPolicy?.value && v.length >= 3) target.gradingPolicy = { value: v.slice(0, 500), provenance: "source_stated", sourceUrl: src };
+      break;
+    case "fee":
+      if (!target.fee?.value && /[\d$€£¥]/.test(v) && v.length <= 80) {
+        target.fee = { value: v.slice(0, 80), provenance: "source_stated", sourceUrl: src };
+        target.isFree = { value: /free/i.test(v), provenance: "source_stated", sourceUrl: src };
+      }
+      break;
+    case "isFree":
+      if (!target.isFree?.value) target.isFree = { value: /\bfree\b/i.test(v), provenance: "source_stated", sourceUrl: src };
+      break;
+  }
+}
+function gradingFromTable(table) {
+  const weightIdx = table.roles.indexOf("assessment");
+  const componentIdx = table.roles.findIndex((r) => ["lesson", "topic", "activity", "quiz", "exam", "assignment"].includes(r));
+  if (weightIdx < 0 || componentIdx < 0) return null;
+  const parts = [];
+  for (const row of table.rows) {
+    const component = (row[componentIdx] ?? "").trim();
+    const weight = (row[weightIdx] ?? "").trim();
+    if (component.length >= 2 && weight.length >= 1) parts.push(`${component} ${weight}`);
+  }
+  if (parts.length < 2) return null;
+  return { value: parts.slice(0, 12).join("; "), provenance: "source_stated" };
+}
+function extractCourseMetadata(md, html, meta, tables, sourceUrl) {
+  const result = {};
+  const channels = [];
+  const additional = [];
+  const jsonLd = extractJsonLdCourses(html);
+  const primary = jsonLd[0];
+  if (primary) {
+    channels.push("json_ld");
+    const inst = jsonLdText(primary["provider"]) ?? jsonLdText(primary["educationalProvider"]);
+    if (inst && !result.institution?.value) result.institution = { value: inst, provenance: "source_stated", sourceUrl };
+    const level = jsonLdText(primary["educationalLevel"]);
+    if (level && !result.academicLevel?.value) result.academicLevel = { value: level, provenance: "source_stated", sourceUrl };
+    const objectives = primary["teaches"] ?? primary["learningOutcome"];
+    if (Array.isArray(objectives)) {
+      result.learningObjectives ??= { value: [], provenance: "source_stated" };
+      for (const o of objectives) {
+        const t = jsonLdText(o);
+        if (t) result.learningObjectives.value.push(t);
+      }
+    }
+    const offers = primary["offers"];
+    if (offers && typeof offers === "object" && !Array.isArray(offers)) {
+      const price = offers["price"];
+      const currency = offers["priceCurrency"];
+      if ((typeof price === "string" || typeof price === "number") && !result.fee?.value) {
+        result.fee = { value: `${currency ?? ""}${price}`, provenance: "source_stated", sourceUrl };
+        result.isFree = { value: Number(price) === 0 || price === "0", provenance: "derived", sourceUrl };
+      }
+    }
+  }
+  if (meta) {
+    channels.push("meta");
+    if (meta.keywords?.length) {
+      result.keywords = { value: meta.keywords.slice(0, 15), provenance: "source_stated" };
+    }
+    if (meta.canonicalUrl) {
+      result.canonicalUrl = { value: meta.canonicalUrl, provenance: "source_stated" };
+    }
+    const ogModified = meta.openGraph?.["modified_time"] ?? meta.openGraph?.["updated_time"];
+    if (ogModified) {
+      const d = parseDate(ogModified);
+      if (d) result.lastUpdated = { value: d, provenance: "source_stated" };
+    }
+  }
+  const labelMatches = extractLabeledMarkdown(md, sourceUrl);
+  if (labelMatches.length > 0) channels.push("markdown_labels");
+  for (const match of labelMatches) {
+    const known = LABEL_SYNONYMS.some((s) => s.re.test(""));
+    void known;
+    applyLabel(result, match);
+  }
+  for (const table of tables) {
+    const grading = gradingFromTable(table);
+    if (grading && !result.gradingPolicy?.value) {
+      result.gradingPolicy = { ...grading, sourceUrl };
+      if (!channels.includes("table")) channels.push("table");
+    }
+  }
+  for (const line of md.split(/\r?\n/)) {
+    const m = line.trim().match(/^\*\*([^*:]{3,40}):\*\*\s*(.{2,200})$/);
+    if (!m) continue;
+    const label = m[1].trim();
+    const alreadyKnown = LABEL_SYNONYMS.some((s) => s.re.test(label));
+    if (!alreadyKnown && !/^(home|menu|search|log ?in|sign ?up|share|print|edit)/i.test(label)) {
+      additional.push({ label, value: m[2].trim(), provenance: "source_stated", sourceUrl });
+      if (additional.length >= 20) break;
+    }
+  }
+  const empty = (v) => ({ value: v, provenance: "unknown" });
+  return {
+    subtitle: result.subtitle ?? empty(null),
+    courseCode: result.courseCode ?? empty(null),
+    institution: result.institution ?? empty(null),
+    department: result.department ?? empty(null),
+    subject: result.subject ?? empty(null),
+    keywords: result.keywords ?? empty([]),
+    canonicalUrl: result.canonicalUrl ?? empty(null),
+    lastUpdated: result.lastUpdated ?? empty(null),
+    academicLevel: result.academicLevel ?? empty(null),
+    difficulty: result.difficulty ?? empty(null),
+    prerequisites: result.prerequisites ?? empty(null),
+    learningObjectives: result.learningObjectives ?? empty([]),
+    instructors: result.instructors ?? empty([]),
+    requiredTextbooks: result.requiredTextbooks ?? empty([]),
+    totalDuration: result.totalDuration ?? empty(null),
+    weeksCount: result.weeksCount ?? empty(null),
+    modulesCount: empty(null),
+    lessonsCount: empty(null),
+    weeklyWorkload: result.weeklyWorkload ?? empty(null),
+    startDate: result.startDate ?? empty(null),
+    endDate: result.endDate ?? empty(null),
+    deliveryMode: result.deliveryMode ?? empty(null),
+    pacing: result.pacing ?? empty(null),
+    certificate: result.certificate ?? empty(null),
+    credits: result.credits ?? empty(null),
+    assessmentSummary: result.assessmentSummary ?? empty(null),
+    gradingPolicy: result.gradingPolicy ?? empty(null),
+    fee: result.fee ?? empty(null),
+    isFree: result.isFree ?? empty(null),
+    additionalMetadata: additional.slice(0, 20),
+    channels
+  };
+}
+var FIELD_KEYS = [
+  "subtitle",
+  "courseCode",
+  "institution",
+  "department",
+  "subject",
+  "keywords",
+  "canonicalUrl",
+  "lastUpdated",
+  "academicLevel",
+  "difficulty",
+  "prerequisites",
+  "learningObjectives",
+  "instructors",
+  "requiredTextbooks",
+  "totalDuration",
+  "weeksCount",
+  "modulesCount",
+  "lessonsCount",
+  "weeklyWorkload",
+  "startDate",
+  "endDate",
+  "deliveryMode",
+  "pacing",
+  "certificate",
+  "credits",
+  "assessmentSummary",
+  "gradingPolicy",
+  "fee",
+  "isFree"
+];
+function mergeCourseMetadata(pages) {
+  if (pages.length === 0) {
+    return extractCourseMetadata("", "", void 0, [], "");
+  }
+  if (pages.length === 1) return pages[0].meta;
+  const base = pages[0].meta;
+  const merged = { ...base, additionalMetadata: [...base.additionalMetadata] };
+  const conflicts = [];
+  for (const { url, meta } of pages.slice(1)) {
+    for (const key of FIELD_KEYS) {
+      const current = merged[key];
+      const incoming = meta[key];
+      if (!incoming || incoming.value === null || incoming.value === void 0) continue;
+      if (Array.isArray(incoming.value) && incoming.value.length === 0) continue;
+      const currentEmpty = !current || current.value === null || current.value === void 0 || Array.isArray(current.value) && current.value.length === 0;
+      if (currentEmpty) {
+        merged[key] = { ...incoming, sourceUrl: incoming.sourceUrl ?? url };
+      } else if (JSON.stringify(current.value) !== JSON.stringify(incoming.value)) {
+        conflicts.push({
+          label: `${String(key)} (also stated on ${url})`,
+          value: String(Array.isArray(incoming.value) ? incoming.value.join("; ") : incoming.value),
+          provenance: incoming.provenance,
+          sourceUrl: incoming.sourceUrl ?? url
+        });
+      }
+    }
+    for (const entry of meta.additionalMetadata) {
+      if (!merged.additionalMetadata.some((e) => e.label === entry.label && e.value === entry.value)) {
+        merged.additionalMetadata.push(entry);
+      }
+    }
+    for (const ch of meta.channels) {
+      if (!merged.channels.includes(ch)) merged.channels.push(ch);
+    }
+  }
+  merged.additionalMetadata = [...merged.additionalMetadata, ...conflicts].slice(0, 40);
+  return merged;
 }
 
 // syllabusDiscovery.ts
@@ -1660,302 +2039,6 @@ function mergeStructures(parts) {
   return { modules, totalLessons, sources };
 }
 
-// courseMetadata.ts
-var LABEL_SYNONYMS = [
-  // Duration & scheduling (before generic "hours" catches)
-  { field: "weeklyWorkload", re: /^(weekly workload|workload|study time|time commitment|effort|hours per week|weekly hours|contact hours|weekly schedule)\b/i },
-  { field: "totalDuration", re: /^(course length|length|duration|total duration|total study hours|estimated time|course duration)\b/i },
-  { field: "weeksCount", re: /^(weeks|number of weeks|weeks long)\b/i },
-  { field: "startDate", re: /^(start date|begins|start|enrollment starts|course start)\b/i },
-  { field: "endDate", re: /^(end date|ends|finish date)\b/i },
-  // Academic
-  { field: "prerequisites", re: /^(prerequisites?|pre-?req|required (knowledge|background)|prerequisite knowledge|recommended (background|prior knowledge))\b/i },
-  { field: "learningObjectives", re: /^(learning (objectives|goals|outcomes)|what you.?ll learn|objectives)\b/i },
-  { field: "instructors", re: /^(instructors?|taught by|lecturers?|professors?|teacher)\b/i },
-  { field: "requiredTextbooks", re: /^(required (text|textbook|reading|materials)|textbooks?|recommended readings?)\b/i },
-  { field: "academicLevel", re: /^(level|academic level|course level)\b/i },
-  { field: "difficulty", re: /^(difficulty|beginner|intermediate|advanced)\b/i },
-  { field: "department", re: /^(department|faculty|school of)\b/i },
-  { field: "subject", re: /^(subject|discipline|category|topic area)\b/i },
-  { field: "courseCode", re: /^(course (code|number|id)|catalog (number|code))\b/i },
-  // Delivery & enrolment
-  { field: "pacing", re: /^(pacing|self[- ]paced|schedule type|learning type)\b/i },
-  { field: "deliveryMode", re: /^(format|delivery|mode of study|online|in[- ]person)\b/i },
-  { field: "certificate", re: /^(certificate|certification)\b/i },
-  { field: "credits", re: /^(credits?|credit hours?|units? offered|ects)\b/i },
-  // Assessment
-  { field: "assessmentSummary", re: /^(assessment|evaluation|assessments)\b/i },
-  { field: "gradingPolicy", re: /^(grading (policy|scheme)|grade breakdown|grading)\b/i },
-  // Financial
-  { field: "fee", re: /^(fee|cost|price|tuition|course fee)\b/i },
-  { field: "isFree", re: /^(free|cost)\b/i }
-];
-function extractLabeledMarkdown(md, sourceUrl) {
-  const matches = [];
-  const lines = md.split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line.length > 400) continue;
-    const patterns = [
-      /^\*\*([^*:]{3,40})\**\s*[:\-]\s*(.+)$/,
-      /^#{2,4}\s+\**([^*]{3,40})\**\s*$/,
-      /^\|?\s*\*?\*?([^*|:]{3,40})\*?\*?\s*\|\s*([^|]{2,300})\|?\s*$/
-    ];
-    for (const re of patterns) {
-      const m = line.match(re);
-      if (!m || m[2] === void 0) continue;
-      const label = m[1].trim();
-      const value = m[2].replace(/\*\*/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim();
-      if (!label || !value || value.length < 1 || value.length > 300) continue;
-      if (/^(home|menu|search|log ?in|sign ?up|share|print|edit|history|donate)/i.test(label)) break;
-      for (const syn of LABEL_SYNONYMS) {
-        if (syn.re.test(label)) {
-          matches.push({ field: syn.field, value, provenance: "source_stated" });
-          break;
-        }
-      }
-      break;
-    }
-  }
-  void sourceUrl;
-  return matches;
-}
-function parseDurationPhrase(text) {
-  const m = text.match(/\b(\d{1,3}(?:\.\d)?)\s*(weeks?|months?|days?|hours?|hrs|minutes?|mins)\b/i);
-  return m ? `${m[1]} ${m[2].toLowerCase()}` : null;
-}
-function parseWeeks(text) {
-  const m = text.match(/\b(\d{1,2})\s*weeks?\b/i);
-  const n = m ? Number(m[1]) : NaN;
-  return Number.isFinite(n) && n > 0 && n <= 60 ? n : null;
-}
-function parseDate(text) {
-  const iso = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
-  if (iso) return iso[1];
-  const written = text.match(/\b([A-Z][a-z]+ \d{1,2},? \d{4})\b/);
-  if (written) {
-    const d = new Date(written[1].replace(",", ""));
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  }
-  return null;
-}
-function applyLabel(target, match) {
-  const v = match.value;
-  switch (match.field) {
-    case "weeklyWorkload":
-      if (!target.weeklyWorkload?.value) {
-        const d = parseDurationPhrase(v);
-        if (d) target.weeklyWorkload = { value: d, provenance: "source_stated" };
-      }
-      break;
-    case "totalDuration":
-      if (!target.totalDuration?.value) {
-        const d = parseDurationPhrase(v);
-        if (d) target.totalDuration = { value: d, provenance: "source_stated" };
-      }
-      break;
-    case "weeksCount":
-      if (!target.weeksCount?.value) {
-        const n = parseWeeks(v) ?? (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 60 ? Number(v) : null);
-        if (n !== null) target.weeksCount = { value: n, provenance: "source_stated" };
-      }
-      break;
-    case "startDate":
-      if (!target.startDate?.value) {
-        const d = parseDate(v);
-        if (d) target.startDate = { value: d, provenance: "source_stated" };
-      }
-      break;
-    case "endDate":
-      if (!target.endDate?.value) {
-        const d = parseDate(v);
-        if (d) target.endDate = { value: d, provenance: "source_stated" };
-      }
-      break;
-    case "prerequisites":
-      if (!target.prerequisites?.value && v.length >= 3) {
-        target.prerequisites = { value: v.slice(0, 500), provenance: "source_stated" };
-      }
-      break;
-    case "learningObjectives":
-      target.learningObjectives ??= { value: [], provenance: "source_stated" };
-      if (v.length >= 3 && v.length <= 200) target.learningObjectives.value.push(v);
-      break;
-    case "instructors":
-      target.instructors ??= { value: [], provenance: "source_stated" };
-      if (v.length >= 2 && v.length <= 120) target.instructors.value.push(v);
-      break;
-    case "requiredTextbooks":
-      target.requiredTextbooks ??= { value: [], provenance: "source_stated" };
-      if (v.length >= 3 && v.length <= 200) target.requiredTextbooks.value.push(v);
-      break;
-    case "academicLevel":
-    case "difficulty":
-      if (!target.difficulty?.value && /^(beginner|intermediate|advanced|introductory|undergraduate|graduate|intro)/i.test(v)) {
-        target.difficulty = { value: v.slice(0, 60), provenance: "source_stated" };
-      } else if (!target.academicLevel?.value && v.length <= 80) {
-        target.academicLevel = { value: v.slice(0, 80), provenance: "source_stated" };
-      }
-      break;
-    case "department":
-      if (!target.department?.value && v.length <= 120) target.department = { value: v, provenance: "source_stated" };
-      break;
-    case "subject":
-      if (!target.subject?.value && v.length <= 80) target.subject = { value: v, provenance: "source_stated" };
-      break;
-    case "courseCode":
-      if (!target.courseCode?.value && /^[A-Z]{2,4}[\s.-]?\d{2,4}[A-Z]?$/i.test(v.trim())) {
-        target.courseCode = { value: v.trim(), provenance: "source_stated" };
-      }
-      break;
-    case "pacing":
-      if (!target.pacing?.value && /self.?paced|instructor.?led|cohort/i.test(v)) {
-        target.pacing = { value: /self.?paced/i.test(v) ? "Self-paced" : "Instructor-led", provenance: "source_stated" };
-      }
-      break;
-    case "deliveryMode":
-      if (!target.deliveryMode?.value && v.length <= 80) target.deliveryMode = { value: v.slice(0, 80), provenance: "source_stated" };
-      break;
-    case "certificate":
-      if (!target.certificate?.value && v.length <= 120) target.certificate = { value: v.slice(0, 120), provenance: "source_stated" };
-      break;
-    case "credits":
-      if (!target.credits?.value && /\d/.test(v) && v.length <= 40) target.credits = { value: v.slice(0, 40), provenance: "source_stated" };
-      break;
-    case "assessmentSummary":
-      if (!target.assessmentSummary?.value && v.length >= 3) target.assessmentSummary = { value: v.slice(0, 500), provenance: "source_stated" };
-      break;
-    case "gradingPolicy":
-      if (!target.gradingPolicy?.value && v.length >= 3) target.gradingPolicy = { value: v.slice(0, 500), provenance: "source_stated" };
-      break;
-    case "fee":
-      if (!target.fee?.value && /[\d$€£¥]/.test(v) && v.length <= 80) {
-        target.fee = { value: v.slice(0, 80), provenance: "source_stated" };
-        target.isFree = { value: /free/i.test(v), provenance: "source_stated" };
-      }
-      break;
-    case "isFree":
-      if (!target.isFree?.value) target.isFree = { value: /\bfree\b/i.test(v), provenance: "source_stated" };
-      break;
-  }
-}
-function gradingFromTable(table) {
-  const weightIdx = table.roles.indexOf("assessment");
-  const componentIdx = table.roles.findIndex((r) => ["lesson", "topic", "activity", "quiz", "exam", "assignment"].includes(r));
-  if (weightIdx < 0 || componentIdx < 0) return null;
-  const parts = [];
-  for (const row of table.rows) {
-    const component = (row[componentIdx] ?? "").trim();
-    const weight = (row[weightIdx] ?? "").trim();
-    if (component.length >= 2 && weight.length >= 1) parts.push(`${component} ${weight}`);
-  }
-  if (parts.length < 2) return null;
-  return { value: parts.slice(0, 12).join("; "), provenance: "source_stated" };
-}
-function extractCourseMetadata(md, html, meta, tables, sourceUrl) {
-  const result = {};
-  const channels = [];
-  const additional = [];
-  const jsonLd = extractJsonLdCourses(html);
-  const primary = jsonLd[0];
-  if (primary) {
-    channels.push("json_ld");
-    const inst = jsonLdText(primary["provider"]) ?? jsonLdText(primary["educationalProvider"]);
-    if (inst && !result.institution?.value) result.institution = { value: inst, provenance: "source_stated", sourceUrl };
-    const level = jsonLdText(primary["educationalLevel"]);
-    if (level && !result.academicLevel?.value) result.academicLevel = { value: level, provenance: "source_stated", sourceUrl };
-    const objectives = primary["teaches"] ?? primary["learningOutcome"];
-    if (Array.isArray(objectives)) {
-      result.learningObjectives ??= { value: [], provenance: "source_stated" };
-      for (const o of objectives) {
-        const t = jsonLdText(o);
-        if (t) result.learningObjectives.value.push(t);
-      }
-    }
-    const offers = primary["offers"];
-    if (offers && typeof offers === "object" && !Array.isArray(offers)) {
-      const price = offers["price"];
-      const currency = offers["priceCurrency"];
-      if ((typeof price === "string" || typeof price === "number") && !result.fee?.value) {
-        result.fee = { value: `${currency ?? ""}${price}`, provenance: "source_stated", sourceUrl };
-        result.isFree = { value: Number(price) === 0 || price === "0", provenance: "derived", sourceUrl };
-      }
-    }
-  }
-  if (meta) {
-    channels.push("meta");
-    if (meta.keywords?.length) {
-      result.keywords = { value: meta.keywords.slice(0, 15), provenance: "source_stated" };
-    }
-    if (meta.canonicalUrl) {
-      result.canonicalUrl = { value: meta.canonicalUrl, provenance: "source_stated" };
-    }
-    const ogModified = meta.openGraph?.["modified_time"] ?? meta.openGraph?.["updated_time"];
-    if (ogModified) {
-      const d = parseDate(ogModified);
-      if (d) result.lastUpdated = { value: d, provenance: "source_stated" };
-    }
-  }
-  const labelMatches = extractLabeledMarkdown(md, sourceUrl);
-  if (labelMatches.length > 0) channels.push("markdown_labels");
-  for (const match of labelMatches) {
-    const known = LABEL_SYNONYMS.some((s) => s.re.test(""));
-    void known;
-    applyLabel(result, match);
-  }
-  for (const table of tables) {
-    const grading = gradingFromTable(table);
-    if (grading && !result.gradingPolicy?.value) {
-      result.gradingPolicy = { ...grading, sourceUrl };
-      if (!channels.includes("table")) channels.push("table");
-    }
-  }
-  for (const line of md.split(/\r?\n/)) {
-    const m = line.trim().match(/^\*\*([^*:]{3,40}):\*\*\s*(.{2,200})$/);
-    if (!m) continue;
-    const label = m[1].trim();
-    const alreadyKnown = LABEL_SYNONYMS.some((s) => s.re.test(label));
-    if (!alreadyKnown && !/^(home|menu|search|log ?in|sign ?up|share|print|edit)/i.test(label)) {
-      additional.push({ label, value: m[2].trim(), provenance: "source_stated", sourceUrl });
-      if (additional.length >= 20) break;
-    }
-  }
-  const empty = (v) => ({ value: v, provenance: "unknown" });
-  return {
-    subtitle: result.subtitle ?? empty(null),
-    courseCode: result.courseCode ?? empty(null),
-    institution: result.institution ?? empty(null),
-    department: result.department ?? empty(null),
-    subject: result.subject ?? empty(null),
-    keywords: result.keywords ?? empty([]),
-    canonicalUrl: result.canonicalUrl ?? empty(null),
-    lastUpdated: result.lastUpdated ?? empty(null),
-    academicLevel: result.academicLevel ?? empty(null),
-    difficulty: result.difficulty ?? empty(null),
-    prerequisites: result.prerequisites ?? empty(null),
-    learningObjectives: result.learningObjectives ?? empty([]),
-    instructors: result.instructors ?? empty([]),
-    requiredTextbooks: result.requiredTextbooks ?? empty([]),
-    totalDuration: result.totalDuration ?? empty(null),
-    weeksCount: result.weeksCount ?? empty(null),
-    modulesCount: empty(null),
-    lessonsCount: empty(null),
-    weeklyWorkload: result.weeklyWorkload ?? empty(null),
-    startDate: result.startDate ?? empty(null),
-    endDate: result.endDate ?? empty(null),
-    deliveryMode: result.deliveryMode ?? empty(null),
-    pacing: result.pacing ?? empty(null),
-    certificate: result.certificate ?? empty(null),
-    credits: result.credits ?? empty(null),
-    assessmentSummary: result.assessmentSummary ?? empty(null),
-    gradingPolicy: result.gradingPolicy ?? empty(null),
-    fee: result.fee ?? empty(null),
-    isFree: result.isFree ?? empty(null),
-    additionalMetadata: additional.slice(0, 20),
-    channels
-  };
-}
-
 // read-course-page.mts
 var MAX_RESPONSE_BYTES = 2e6;
 var TOTAL_TIMEOUT_MS = 12e3;
@@ -2481,7 +2564,8 @@ async function handler(request) {
       message: `${url.hostname.replace(/^www\./, "")} automated retrieval is not permitted yet (${retrievalAdapter.capabilities.publicPageReader}). Your link is saved \u2014 paste your own notes or an authorised outline, or enter the details manually.`
     });
   }
-  const firecrawlResult = await extractWithFirecrawl(url.toString());
+  const intakeDeadline = Date.now() + 4e4;
+  const firecrawlResult = await extractWithFirecrawl(url.toString(), fetch, intakeDeadline);
   if (firecrawlResultProcessable(firecrawlResult)) {
     const parsePage = (fetch2, pageUrl) => ({
       url: pageUrl,
@@ -2500,17 +2584,25 @@ async function handler(request) {
     retrievedPages.push(landingPage);
     const discoveryNotes = [];
     let metadataOnlyPages = 0;
+    let deadlineReached = false;
     if ((firecrawlResult.links?.length ?? 0) > 0) {
       const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 6);
       for (const candidate of candidates) {
         if (retrievedPages.length >= 5) break;
+        if (Date.now() >= intakeDeadline) {
+          deadlineReached = true;
+          break;
+        }
         const dest = validateDestination(candidate.url);
         if (!dest.ok) continue;
-        const candidateFetch = await extractWithFirecrawl(candidate.url);
+        const candidateFetch = await extractWithFirecrawl(candidate.url, fetch, intakeDeadline);
         if (!firecrawlResultProcessable(candidateFetch)) continue;
         const page = parsePage(candidateFetch, candidate.url);
-        const existingText = retrievedPages.map((p) => p.structure.acceptedLines.join(" ")).join(" ");
-        page.novelFractionValue = novelFraction(page.structure.acceptedLines.join(" "), existingText);
+        const existingStructural = retrievedPages.map((p) => p.structure.acceptedLines.join(" ")).join(" ");
+        const existingSubstantive = retrievedPages.map((p) => p.markdown.slice(0, 2e4)).join(" ");
+        const structuralNovelty = novelFraction(page.structure.acceptedLines.join(" "), existingStructural);
+        const contentNovelty = novelFraction(page.markdown.slice(0, 2e4), existingSubstantive);
+        page.novelFractionValue = Math.max(structuralNovelty, contentNovelty);
         if (page.novelFractionValue < 0.15) continue;
         page.structural = page.structure.modules.length > 0 || page.structure.orphanLessons.length >= 2;
         if (!page.structural) metadataOnlyPages += 1;
@@ -2520,23 +2612,29 @@ async function handler(request) {
       }
     }
     const syllabusNote = discoveryNotes.length > 0 ? ` Syllabus pages retrieved: ${discoveryNotes.join("; ")}.` : "";
+    const deadlineNote = deadlineReached ? ` Discovery stopped early \u2014 the intake time budget was reached with ${retrievedPages.length} page(s) retrieved; remaining candidate pages were not fetched.` : "";
     const merged = mergeStructures(
       retrievedPages.filter((p) => p.structural).map((p) => ({ structure: p.structure, sourceUrl: p.url }))
     );
-    const allTables = retrievedPages.flatMap((p) => p.tables);
-    const combinedMarkdown = retrievedPages.map((p) => p.markdown).join("\n\n");
-    const combinedHtml = retrievedPages.map((p) => p.html).join("\n");
-    const courseMetadata = extractCourseMetadata(
-      combinedMarkdown || (firecrawlResult.markdown ?? ""),
-      combinedHtml || (firecrawlResult.html ?? ""),
-      {
-        keywords: firecrawlResult.sourceMetadata?.keywords,
-        canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? void 0,
-        openGraph: firecrawlResult.sourceMetadata?.openGraph
-      },
-      allTables,
-      url.toString()
-    );
+    const perPageMetadata = retrievedPages.map((p) => ({
+      url: p.url,
+      meta: extractCourseMetadata(
+        p.markdown,
+        p.html,
+        p.url === url.toString() ? {
+          keywords: firecrawlResult.sourceMetadata?.keywords,
+          canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? void 0,
+          openGraph: firecrawlResult.sourceMetadata?.openGraph
+        } : {
+          keywords: p.fetch.sourceMetadata?.keywords,
+          canonicalUrl: p.fetch.sourceMetadata?.canonicalUrl ?? void 0,
+          openGraph: p.fetch.sourceMetadata?.openGraph
+        },
+        p.tables,
+        p.url
+      )
+    }));
+    const courseMetadata = mergeCourseMetadata(perPageMetadata);
     const pageSources = retrievedPages.map((p) => ({
       url: p.url,
       structural: p.structural,
@@ -2550,7 +2648,7 @@ async function handler(request) {
     const fcResponse = {
       ok: true,
       outcome: fcSyllabusFound ? "success" : "no_syllabus",
-      message: fcSyllabusFound ? `Course page retrieved via Firecrawl. ${merged.modules.length} module(s) and ${merged.totalLessons} lesson(s) extracted.${syllabusNote}` : "Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.",
+      message: fcSyllabusFound ? `Course page retrieved via Firecrawl. ${merged.modules.length} module(s) and ${merged.totalLessons} lesson(s) extracted.${syllabusNote}${deadlineNote}` : "Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.",
       url: url.toString(),
       content: {
         // Phase 5E.1: when the provider's catalog API supplied identity

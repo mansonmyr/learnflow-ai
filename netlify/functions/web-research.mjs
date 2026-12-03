@@ -547,7 +547,12 @@ var schedulerState = {
   timestamps: [],
   inFlight: 0,
   maxRpm: Number(env("FIRECRAWL_MAX_RPM")) || 10,
-  maxConcurrency: Number(env("FIRECRAWL_MAX_CONCURRENCY")) || 2
+  maxConcurrency: Number(env("FIRECRAWL_MAX_CONCURRENCY")) || 2,
+  /** 5E.2 P2: serialized reservation queue. Concurrent callers used to poll
+   *  and wake together, bursting past the RPM limit. Now exactly ONE waiter
+   *  holds the reservation ticket at a time: it rechecks capacity after its
+   *  wait, reserves (timestamps.push), and hands the ticket on. */
+  chain: Promise.resolve()
 };
 var SCRAPE_CACHE_TTL_MS = 10 * 60 * 1e3;
 

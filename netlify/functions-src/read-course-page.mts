@@ -896,7 +896,11 @@ export default async function handler(request: Request): Promise<Response> {
   // with syllabus discovery — up to 4 highly-scored same-origin curriculum
   // links (≤5 pages total, depth 1). Falls back cleanly to the built-in
   // SSRF-hardened GET + HTML/JSON-LD extraction.
-  const firecrawlResult = await extractWithFirecrawl(url.toString());
+  // 5E.2 deploy fix 4: ONE overall deadline for the complete multi-page
+  // intake, propagated into every Firecrawl call (scheduler waits, retries
+  // and the fetch AbortSignal itself).
+  const intakeDeadline = Date.now() + 40_000;
+  const firecrawlResult = await extractWithFirecrawl(url.toString(), fetch, intakeDeadline);
   if (firecrawlResultProcessable(firecrawlResult)) {
     // Phase 5E.1 §1.1: retain EVERY retrieved page's full content (final
     // URL, Firecrawl result, markdown, HTML, tables, structure) until all
@@ -936,11 +940,9 @@ export default async function handler(request: Request): Promise<Response> {
 
     const discoveryNotes: string[] = [];
     let metadataOnlyPages = 0;
-    // 5E.2 P2: ONE overall deadline for the complete multi-page intake
-    // (scheduler waits + retries included). When it passes, discovery stops
-    // launching new requests — already-retrieved pages are preserved and the
-    // partial result is reported with a note.
-    const intakeDeadline = Date.now() + 40_000;
+    // 5E.2 P2/deploy fix 4: the overall deadline was declared before the
+    // landing fetch so every Firecrawl call shares it. When it passes,
+    // discovery stops launching — retrieved pages are preserved.
     let deadlineReached = false;
     if ((firecrawlResult.links?.length ?? 0) > 0) {
       const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 6);
@@ -953,7 +955,7 @@ export default async function handler(request: Request): Promise<Response> {
         // Validate the destination with the same SSRF/policy gate.
         const dest = validateDestination(candidate.url);
         if (!dest.ok) continue;
-        const candidateFetch = await extractWithFirecrawl(candidate.url);
+        const candidateFetch = await extractWithFirecrawl(candidate.url, fetch, intakeDeadline);
         if (!firecrawlResultProcessable(candidateFetch)) continue;
         const page = parsePage(candidateFetch, candidate.url);
 
