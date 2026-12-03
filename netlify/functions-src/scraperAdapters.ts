@@ -288,31 +288,62 @@ const schedulerState = {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Thrown by acquireSchedulerSlot when the caller's deadline expires while
+ *  queued. The queued ticket must never acquire a slot afterwards. */
+class SchedulerDeadlineExpiredError extends Error {
+  constructor() {
+    super('Scheduler deadline expired while waiting for capacity');
+    this.name = 'SchedulerDeadlineExpiredError';
+  }
+}
+
 /** Serialized reservation: callers chain onto a single promise, so capacity
  *  is rechecked and reserved by one caller at a time — no thundering herd.
  *  The concurrency slot is reserved ATOMICALLY inside the ticket (checked
  *  AND incremented in the same serialized section) and released exactly
- *  once by the caller's finally block — including on fetch errors/aborts. */
-function acquireSchedulerSlot(): Promise<void> {
+ *  once by the caller's finally block — including on fetch errors/aborts.
+ *  5E.2 microfix: the ticket is DEADLINE-AWARE — the deadline is rechecked
+ *  while waiting for concurrency capacity AND RPM capacity, so a caller
+ *  whose deadline expires while queued returns promptly and its ticket
+ *  never acquires a slot or launches a provider request. */
+function acquireSchedulerSlot(deadline?: number): Promise<void> {
   const ticket = schedulerState.chain.then(async () => {
     // Concurrency gate (rechecked INSIDE the serialized section), then the
     // slot is reserved here — the check+increment pair is atomic because
-    // only one ticket runs at a time.
+    // only one ticket runs at a time. The deadline is checked on every
+    // poll iteration; expiry rejects the ticket before any reservation.
     while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
+      if (deadline && Date.now() >= deadline) throw new SchedulerDeadlineExpiredError();
       await sleep(120);
     }
+    if (deadline && Date.now() >= deadline) throw new SchedulerDeadlineExpiredError();
     schedulerState.inFlight += 1;
-    // Rate gate: keep only the last 60s of request timestamps; recheck
-    // after waiting, then reserve. The slot is already held, so the RPM
-    // wait happens while occupying one of the allowed concurrent slots.
-    for (;;) {
-      const now = Date.now();
-      schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 60_000);
-      if (schedulerState.timestamps.length < schedulerState.maxRpm) break;
-      const waitMs = 60_000 - (now - schedulerState.timestamps[0]) + 25;
-      if (waitMs > 0) await sleep(waitMs);
+    try {
+      // Rate gate: keep only the last 60s of request timestamps; recheck
+      // after waiting, then reserve. The slot is already held, so the RPM
+      // wait happens while occupying one of the allowed concurrent slots —
+      // and it is deadline-aware too: expiry releases the slot via the
+      // caller's finally (the throw below happens after the increment).
+      for (;;) {
+        const now = Date.now();
+        schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 60_000);
+        if (schedulerState.timestamps.length < schedulerState.maxRpm) break;
+        if (deadline && Date.now() >= deadline) throw new SchedulerDeadlineExpiredError();
+        const waitMs = Math.min(
+          60_000 - (now - schedulerState.timestamps[0]) + 25,
+          deadline ? Math.max(1, deadline - Date.now()) : Number.POSITIVE_INFINITY,
+        );
+        if (!Number.isFinite(waitMs) || waitMs <= 0) throw new SchedulerDeadlineExpiredError();
+        if (waitMs > 0) await sleep(waitMs);
+      }
+      if (deadline && Date.now() >= deadline) throw new SchedulerDeadlineExpiredError();
+      schedulerState.timestamps.push(Date.now());
+    } catch (e) {
+      // Any failure inside the held-slot section releases the slot exactly
+      // once, here — the caller's finally sees no reservation to release.
+      schedulerState.inFlight = Math.max(0, schedulerState.inFlight - 1);
+      throw e;
     }
-    schedulerState.timestamps.push(Date.now());
   });
   // The next caller chains behind THIS reservation — failures must not
   // break the chain.
@@ -437,11 +468,27 @@ async function scrapeWithRetry(
   const effectiveDeadline = deadline && deadline < urlDeadline ? deadline : urlDeadline;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    // 5E.2 deploy fix 4: never launch a request after the overall deadline.
+    // 5E.2 microfix: never launch a request after the overall deadline.
     if (Date.now() >= effectiveDeadline) {
       return failureResult(classifyFailure(null, null, targetUrl, null, 'Intake deadline reached before this request could start'));
     }
-    await acquireSchedulerSlot();
+    try {
+      // Deadline-aware acquire: expiry while queued rejects promptly here.
+      await acquireSchedulerSlot(effectiveDeadline);
+    } catch (error) {
+      if (error instanceof SchedulerDeadlineExpiredError) {
+        // The expired ticket never reserved a slot (or already released it
+        // inside acquire) — return the structured deadline failure.
+        return failureResult(classifyFailure(null, null, targetUrl, null, 'Intake deadline reached while waiting for scheduler capacity'));
+      }
+      throw error;
+    }
+    // Immediately after acquiring: recheck before calling Firecrawl. If
+    // expired, release the slot exactly once and return.
+    if (Date.now() >= effectiveDeadline) {
+      releaseSchedulerSlot();
+      return failureResult(classifyFailure(null, null, targetUrl, null, 'Intake deadline reached after acquiring scheduler capacity'));
+    }
     firecrawlUsage.invocations += 1;
     let response: Response;
     try {
@@ -454,9 +501,9 @@ async function scrapeWithRetry(
           onlyMainContent: false,
           timeout: 15_000,
         }),
-        signal: deadline
-          ? AbortSignal.timeout(Math.max(1_000, deadline - Date.now()))
-          : AbortSignal.timeout(20_000),
+        // 5E.2 microfix: abort exactly at the remaining effective deadline
+        // (bounded above by the 20s default), not an artificial 1s minimum.
+        signal: AbortSignal.timeout(Math.max(1, effectiveDeadline - Date.now())),
       });
     } catch (err) {
       // 5E.2 deploy fix: release exactly once on errors AND aborts.

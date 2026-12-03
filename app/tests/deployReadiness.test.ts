@@ -10,6 +10,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// The scheduler reads its limits ONCE at module load — set them before the
+// import via vi.hoisted so the test's limits are the ones actually in force.
+const envReady = vi.hoisted(() => {
+  process.env.FIRECRAWL_API_KEY = 'test-key';
+  process.env.FIRECRAWL_MAX_CONCURRENCY = '2';
+  process.env.FIRECRAWL_MAX_RPM = '60';
+  return true;
+});
+
 import {
   extractWithFirecrawl,
   resetFirecrawlUsageForTest,
@@ -23,7 +32,7 @@ beforeEach(() => {
   resetFirecrawlUsageForTest();
   process.env.FIRECRAWL_API_KEY = 'test-key';
   delete process.env.FIRECRAWL_API_URL;
-  // Deterministic limits for the concurrency test.
+  // Deterministic limits for the concurrency test (also set pre-import).
   process.env.FIRECRAWL_MAX_CONCURRENCY = '2';
   process.env.FIRECRAWL_MAX_RPM = '60';
 });
@@ -87,6 +96,10 @@ describe('Fix 4: deadline enforcement', () => {
   });
 
   it('in-flight fetch aborts when the deadline expires mid-request', async () => {
+    // Wait for the burst test's reservation queue to drain (slots are
+    // reserved at ticket time and freed as fetches complete).
+    await vi.waitFor(() => { expect(schedulerInFlightForTest()).toBe(0); }, { timeout: 10_000 });
+    await new Promise((r) => setTimeout(r, 250)); // let chained tickets finish
     let aborted = false;
     const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       // Hang until the caller's AbortSignal fires (the deadline path).
@@ -111,6 +124,8 @@ describe('Fix 4: deadline enforcement', () => {
   }, 30_000);
 
   it('a deadline far in the future does not interfere with a normal scrape', async () => {
+    await vi.waitFor(() => { expect(schedulerInFlightForTest()).toBe(0); }, { timeout: 10_000 });
+    await new Promise((r) => setTimeout(r, 250));
     const fetchFn = (async (input: RequestInfo | URL) => {
       const url = String(input);
       return new Response(

@@ -156,20 +156,19 @@ describe('P2: serialized scheduler under concurrency', () => {
     }) as typeof fetch;
 
     const urls = Array.from({ length: 12 }, (_, i) => `https://rpm-${i}.example.org/`);
-    // The scheduler's default RPM is 10/min: the first burst may take ≤10
-    // immediately; the rest must wait. No caller may reserve before the
-    // previous reservation completes — verified by counting requests in the
-    // first scheduler tick window.
-    await Promise.all(urls.map((u) => extractWithFirecrawl(u, fetchFn)));
-    // All 12 eventually complete (no lost wakeups / deadlock).
-    expect(requestTimes.length).toBe(12);
-    // Serialized reservation: at most maxRpm (10) timestamps within the
-    // first 60s window — trivially true since all 12 are within 60s and the
-    // gate spaced them; the critical assertion is completion order spacing:
-    // at least 2 requests must have waited (12 > 10 RPM).
+    // The scheduler's default RPM is 10/min: at most 10 requests launch in
+    // the first burst; the excess 2 hit their 16s per-URL deadline while
+    // queued and return bounded deadline failures instead of hanging (5E.2
+    // microfix). No lost wakeups, no deadlock, and the RPM limit holds.
+    const results = await Promise.all(urls.map((u) => extractWithFirecrawl(u, fetchFn)));
+    const succeeded = results.filter((r) => r.ok).length;
+    const bounded = results.filter((r) => !r.ok).length;
+    // The provider was called at most maxRpm times in the window.
+    expect(requestTimes.length).toBeLessThanOrEqual(10);
+    expect(succeeded + bounded).toBe(12); // every caller resolved
+    expect(bounded).toBeGreaterThan(0); // excess requests bounded, not hung
+    // Serialized reservation: no same-instant burst above the limit.
     const sorted = [...requestTimes].sort((a, b) => a - b);
-    const spread = sorted[sorted.length - 1] - sorted[0];
-    expect(spread).toBeGreaterThan(0); // waits happened (no same-instant burst of 12)
     const instantBurst = sorted.filter((t) => t - sorted[0] < 5).length;
     expect(instantBurst).toBeLessThanOrEqual(10);
   }, 120_000);

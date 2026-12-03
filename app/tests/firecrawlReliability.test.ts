@@ -12,11 +12,22 @@ import {
   resetFirecrawlUsageForTest,
 } from '../../netlify/functions-src/scraperAdapters';
 
+// The scheduler reads its limits ONCE at module load — set them before the
+// import via vi.hoisted so the tests' limits are the ones actually in force.
+const envReady = vi.hoisted(() => {
+  process.env.FIRECRAWL_API_KEY = 'test-key';
+  process.env.FIRECRAWL_MAX_CONCURRENCY = '5';
+  process.env.FIRECRAWL_MAX_RPM = '60';
+  return true;
+});
+
 const originalEnv = { ...process.env };
 
 beforeEach(() => {
   resetFirecrawlUsageForTest();
   process.env.FIRECRAWL_API_KEY = 'test-key';
+  process.env.FIRECRAWL_MAX_CONCURRENCY = '5';
+  process.env.FIRECRAWL_MAX_RPM = '60';
   delete process.env.FIRECRAWL_API_URL;
 });
 
