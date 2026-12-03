@@ -112,14 +112,41 @@ describe('mixed-PDF OCR acceptance (REAL Tesseract runtime)', { timeout: 180_000
     }
   });
 
-  it('extractPdfWithOcr (direct) on the mixed fixture: correct page counts and confidence', { timeout: 180_000 }, async () => {
+  it('extractPdfWithOcr (direct) on the mixed fixture: correct page counts, recognised text, exact accounting', { timeout: 180_000 }, async () => {
     const ocr = await extractPdfWithOcr(makeFile('test-mixed-scan.pdf'), OCR_OPTIONS);
     expect(ocr.ok).toBe(true);
     if (!ocr.ok) return;
-    // Direct OCR pass sees the scanned page only.
+    // Direct OCR pass sees the scanned page only — exact accounting.
     expect(ocr.ocrPagesCount).toBe(1);
+    expect(ocr.ocrPagesSkipped).toBe(0);
+    expect(ocr.ocrSkippedPageNumbers).toEqual([]);
     expect(ocr.pageTexts.length).toBe(2);
-    // Resource cleanup happens internally (worker terminated) — nothing to
-    // assert directly; the process not hanging is the observable behaviour.
+    // Page 1 (selectable) keeps its text; page 2 (scanned) is OCRed.
+    expect(ocr.pageTexts[0].text).toContain('Module 1');
+    const page2 = ocr.pageTexts[1].text.trim();
+    expect(page2.length).toBeGreaterThanOrEqual(3); // real recognition, not an empty page
+    expect(ocr.averageOcrConfidence).toBeGreaterThan(0);
+  });
+
+  it('P3: skipped-page accounting reports every page beyond the OCR cap', async () => {
+    // A fully scanned document exceeding the 30-page OCR cap: pages beyond
+    // the cap are skipped and each one is reported exactly.
+    const smallCap = { ...OCR_OPTIONS, maxOcrPages: 1 };
+    const ocr = await extractPdfWithOcr(makeFile('test-mixed-scan.pdf'), smallCap);
+    expect(ocr.ok).toBe(true);
+    if (!ocr.ok) return;
+    // Only page 2 is scanned; with cap=1 it is processed, nothing skipped.
+    expect(ocr.ocrPagesCount).toBe(1);
+    expect(ocr.ocrPagesSkipped).toBe(0);
+    // With cap=0, the scanned page must be skipped and reported.
+    const zeroCap = { ...OCR_OPTIONS, maxOcrPages: 0 };
+    const zero = await extractPdfWithOcr(makeFile('test-mixed-scan.pdf'), zeroCap);
+    expect(zero.ok).toBe(true);
+    if (!zero.ok) return;
+    expect(zero.ocrPagesCount).toBe(0);
+    expect(zero.ocrPagesSkipped).toBe(1);
+    expect(zero.ocrSkippedPageNumbers).toEqual([2]);
+    // Page-level failure recorded for the skipped page — never silent.
+    expect(zero.pageFailures.some((f) => f.page === 2)).toBe(true);
   });
 });

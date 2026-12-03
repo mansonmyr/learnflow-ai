@@ -279,24 +279,38 @@ const schedulerState = {
   inFlight: 0,
   maxRpm: Number(env('FIRECRAWL_MAX_RPM')) || 10,
   maxConcurrency: Number(env('FIRECRAWL_MAX_CONCURRENCY')) || 2,
+  /** 5E.2 P2: serialized reservation queue. Concurrent callers used to poll
+   *  and wake together, bursting past the RPM limit. Now exactly ONE waiter
+   *  holds the reservation ticket at a time: it rechecks capacity after its
+   *  wait, reserves (timestamps.push), and hands the ticket on. */
+  chain: Promise.resolve() as Promise<void>,
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function acquireSchedulerSlot(): Promise<void> {
-  // Concurrency gate.
-  while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
-    await sleep(120);
-  }
-  schedulerState.inFlight += 1;
-  // Rate gate: keep only the last 60s of request timestamps.
-  const now = Date.now();
-  schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 60_000);
-  if (schedulerState.timestamps.length >= schedulerState.maxRpm) {
-    const waitMs = 60_000 - (now - schedulerState.timestamps[0]) + 25;
-    if (waitMs > 0) await sleep(waitMs);
-  }
-  schedulerState.timestamps.push(Date.now());
+/** Serialized reservation: callers chain onto a single promise, so capacity
+ *  is rechecked and reserved by one caller at a time — no thundering herd. */
+function acquireSchedulerSlot(): Promise<void> {
+  const ticket = schedulerState.chain.then(async () => {
+    // Concurrency gate (rechecked INSIDE the serialized section).
+    while (schedulerState.inFlight >= schedulerState.maxConcurrency) {
+      await sleep(120);
+    }
+    // Rate gate: keep only the last 60s of request timestamps; recheck
+    // after waiting, then reserve.
+    for (;;) {
+      const now = Date.now();
+      schedulerState.timestamps = schedulerState.timestamps.filter((t) => now - t < 60_000);
+      if (schedulerState.timestamps.length < schedulerState.maxRpm) break;
+      const waitMs = 60_000 - (now - schedulerState.timestamps[0]) + 25;
+      if (waitMs > 0) await sleep(waitMs);
+    }
+    schedulerState.timestamps.push(Date.now());
+  });
+  // The next caller chains behind THIS reservation — failures must not
+  // break the chain.
+  schedulerState.chain = ticket.catch(() => undefined);
+  return ticket;
 }
 
 function releaseSchedulerSlot(): void {

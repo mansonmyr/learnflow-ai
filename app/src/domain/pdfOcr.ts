@@ -36,6 +36,10 @@ export interface PdfOcrOutcome {
   pageTexts: { page: number; text: string; ocr: boolean }[];
   totalPages: number;
   ocrPagesCount: number;
+  /** 5E.2 P3: pages skipped because the OCR page cap was reached. */
+  ocrPagesSkipped: number;
+  /** Skipped page numbers (subset of totalPages) for exact reporting. */
+  ocrSkippedPageNumbers: number[];
   /** §5.4: per-page render/OCR failures — never silently emptied. */
   pageFailures: { page: number; reason: string }[];
   /** Low-confidence words detected by OCR (uncertainty markers). */
@@ -171,7 +175,8 @@ export async function importPdfWithOcrRecovery(
       totalPages: ocr.totalPages,
       ocrPagesCount: ocr.ocrPagesCount,
       averageOcrConfidence: ocr.averageOcrConfidence,
-      ocrPagesSkipped: 0,
+      // 5E.2 P3: report the exact skipped pages on the fully scanned path.
+      ocrPagesSkipped: ocr.ocrPagesSkipped,
       pageFailures,
       lowConfidenceWords: ocr.lowConfidenceWords,
     };
@@ -399,6 +404,10 @@ export async function extractPdfWithOcr(
         ocrPagesDone: ocrDone,
         message: `${skipped} scanned page(s) beyond the ${maxOcrPages}-page OCR limit were skipped.`,
       });
+      // 5E.2 P3: every skipped page is recorded — never silently emptied.
+      for (const pageNumber of ocrQueue.slice(cappedQueue.length)) {
+        pageFailures.push({ page: pageNumber, reason: `Skipped — OCR page limit (${maxOcrPages}) reached` });
+      }
     }
 
     // Phase 3: ordered merge — selectable text first, OCR filling the gaps (§3.2 step 6)
@@ -425,6 +434,10 @@ export async function extractPdfWithOcr(
       pageTexts: merged,
       totalPages: doc.numPages,
       ocrPagesCount: ocrDone,
+      // 5E.2 P3: exact skipped accounting — the fully scanned path must
+      // report every page beyond the OCR cap, not a hard 0.
+      ocrPagesSkipped: skipped,
+      ocrSkippedPageNumbers: ocrQueue.slice(cappedQueue.length),
       /** §5.4: per-page render/OCR failures — never silently emptied. */
       pageFailures: pageFailures.slice(0, 50),
       lowConfidenceWords: lowConfidenceWords.slice(0, 50),

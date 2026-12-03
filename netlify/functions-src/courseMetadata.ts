@@ -102,6 +102,8 @@ interface LabelMatch {
   field: string;
   value: string;
   provenance: Provenance;
+  /** 5E.2 P1B: the page this label was extracted from. */
+  sourceUrl: string;
 }
 
 /** Scan markdown for "Label: value" / "### Label" / "**Label** value" patterns. */
@@ -127,14 +129,13 @@ function extractLabeledMarkdown(md: string, sourceUrl: string): LabelMatch[] {
       if (/^(home|menu|search|log ?in|sign ?up|share|print|edit|history|donate)/i.test(label)) break;
       for (const syn of LABEL_SYNONYMS) {
         if (syn.re.test(label)) {
-          matches.push({ field: syn.field, value, provenance: 'source_stated' });
+          matches.push({ field: syn.field, value, provenance: 'source_stated', sourceUrl });
           break;
         }
       }
       break; // first matching pattern per line
     }
   }
-  void sourceUrl;
   return matches;
 }
 
@@ -164,101 +165,104 @@ function parseDate(text: string): string | null {
 /** Map extracted label values onto the canonical typed result. */
 function applyLabel(target: Partial<Mutable<CourseMetadataResult>>, match: LabelMatch): void {
   const v = match.value;
+  // 5E.2 P1B: every field set from a labelled line carries the actual
+  // source page URL for provenance attribution.
+  const src = match.sourceUrl;
   switch (match.field) {
     case 'weeklyWorkload':
       if (!target.weeklyWorkload?.value) {
         const d = parseDurationPhrase(v);
-        if (d) target.weeklyWorkload = { value: d, provenance: 'source_stated' };
+        if (d) target.weeklyWorkload = { value: d, provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'totalDuration':
       if (!target.totalDuration?.value) {
         const d = parseDurationPhrase(v);
-        if (d) target.totalDuration = { value: d, provenance: 'source_stated' };
+        if (d) target.totalDuration = { value: d, provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'weeksCount':
       if (!target.weeksCount?.value) {
         const n = parseWeeks(v) ?? (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 60 ? Number(v) : null);
-        if (n !== null) target.weeksCount = { value: n, provenance: 'source_stated' };
+        if (n !== null) target.weeksCount = { value: n, provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'startDate':
       if (!target.startDate?.value) {
         const d = parseDate(v);
-        if (d) target.startDate = { value: d, provenance: 'source_stated' };
+        if (d) target.startDate = { value: d, provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'endDate':
       if (!target.endDate?.value) {
         const d = parseDate(v);
-        if (d) target.endDate = { value: d, provenance: 'source_stated' };
+        if (d) target.endDate = { value: d, provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'prerequisites':
       if (!target.prerequisites?.value && v.length >= 3) {
-        target.prerequisites = { value: v.slice(0, 500), provenance: 'source_stated' };
+        target.prerequisites = { value: v.slice(0, 500), provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'learningObjectives':
-      target.learningObjectives ??= { value: [], provenance: 'source_stated' };
+      target.learningObjectives ??= { value: [], provenance: 'source_stated', sourceUrl: src };
       if (v.length >= 3 && v.length <= 200) target.learningObjectives.value.push(v);
       break;
     case 'instructors':
-      target.instructors ??= { value: [], provenance: 'source_stated' };
+      target.instructors ??= { value: [], provenance: 'source_stated', sourceUrl: src };
       if (v.length >= 2 && v.length <= 120) target.instructors.value.push(v);
       break;
     case 'requiredTextbooks':
-      target.requiredTextbooks ??= { value: [], provenance: 'source_stated' };
+      target.requiredTextbooks ??= { value: [], provenance: 'source_stated', sourceUrl: src };
       if (v.length >= 3 && v.length <= 200) target.requiredTextbooks.value.push(v);
       break;
     case 'academicLevel':
     case 'difficulty':
       if (!target.difficulty?.value && /^(beginner|intermediate|advanced|introductory|undergraduate|graduate|intro)/i.test(v)) {
-        target.difficulty = { value: v.slice(0, 60), provenance: 'source_stated' };
+        target.difficulty = { value: v.slice(0, 60), provenance: 'source_stated', sourceUrl: src };
       } else if (!target.academicLevel?.value && v.length <= 80) {
-        target.academicLevel = { value: v.slice(0, 80), provenance: 'source_stated' };
+        target.academicLevel = { value: v.slice(0, 80), provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'department':
-      if (!target.department?.value && v.length <= 120) target.department = { value: v, provenance: 'source_stated' };
+      if (!target.department?.value && v.length <= 120) target.department = { value: v, provenance: 'source_stated', sourceUrl: src };
       break;
     case 'subject':
-      if (!target.subject?.value && v.length <= 80) target.subject = { value: v, provenance: 'source_stated' };
+      if (!target.subject?.value && v.length <= 80) target.subject = { value: v, provenance: 'source_stated', sourceUrl: src };
       break;
     case 'courseCode':
       if (!target.courseCode?.value && /^[A-Z]{2,4}[\s.-]?\d{2,4}[A-Z]?$/i.test(v.trim())) {
-        target.courseCode = { value: v.trim(), provenance: 'source_stated' };
+        target.courseCode = { value: v.trim(), provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'pacing':
       if (!target.pacing?.value && /self.?paced|instructor.?led|cohort/i.test(v)) {
-        target.pacing = { value: /self.?paced/i.test(v) ? 'Self-paced' : 'Instructor-led', provenance: 'source_stated' };
+        target.pacing = { value: /self.?paced/i.test(v) ? 'Self-paced' : 'Instructor-led', provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'deliveryMode':
-      if (!target.deliveryMode?.value && v.length <= 80) target.deliveryMode = { value: v.slice(0, 80), provenance: 'source_stated' };
+      if (!target.deliveryMode?.value && v.length <= 80) target.deliveryMode = { value: v.slice(0, 80), provenance: 'source_stated', sourceUrl: src };
       break;
     case 'certificate':
-      if (!target.certificate?.value && v.length <= 120) target.certificate = { value: v.slice(0, 120), provenance: 'source_stated' };
+      if (!target.certificate?.value && v.length <= 120) target.certificate = { value: v.slice(0, 120), provenance: 'source_stated', sourceUrl: src };
       break;
     case 'credits':
-      if (!target.credits?.value && /\d/.test(v) && v.length <= 40) target.credits = { value: v.slice(0, 40), provenance: 'source_stated' };
+      if (!target.credits?.value && /\d/.test(v) && v.length <= 40) target.credits = { value: v.slice(0, 40), provenance: 'source_stated', sourceUrl: src };
       break;
     case 'assessmentSummary':
-      if (!target.assessmentSummary?.value && v.length >= 3) target.assessmentSummary = { value: v.slice(0, 500), provenance: 'source_stated' };
+      if (!target.assessmentSummary?.value && v.length >= 3) target.assessmentSummary = { value: v.slice(0, 500), provenance: 'source_stated', sourceUrl: src };
       break;
     case 'gradingPolicy':
-      if (!target.gradingPolicy?.value && v.length >= 3) target.gradingPolicy = { value: v.slice(0, 500), provenance: 'source_stated' };
+      if (!target.gradingPolicy?.value && v.length >= 3) target.gradingPolicy = { value: v.slice(0, 500), provenance: 'source_stated', sourceUrl: src };
       break;
     case 'fee':
       if (!target.fee?.value && /[\d$€£¥]/.test(v) && v.length <= 80) {
-        target.fee = { value: v.slice(0, 80), provenance: 'source_stated' };
-        target.isFree = { value: /free/i.test(v), provenance: 'source_stated' };
+        target.fee = { value: v.slice(0, 80), provenance: 'source_stated', sourceUrl: src };
+        target.isFree = { value: /free/i.test(v), provenance: 'source_stated', sourceUrl: src };
       }
       break;
     case 'isFree':
-      if (!target.isFree?.value) target.isFree = { value: /\bfree\b/i.test(v), provenance: 'source_stated' };
+      if (!target.isFree?.value) target.isFree = { value: /\bfree\b/i.test(v), provenance: 'source_stated', sourceUrl: src };
       break;
   }
 }
@@ -403,4 +407,73 @@ export function extractCourseMetadata(
     additionalMetadata: additional.slice(0, 20),
     channels,
   };
+}
+
+
+// ------------------------------------------------- per-page merge (5E.2 P1B)
+
+type AnyMeta = Record<string, unknown>;
+
+const FIELD_KEYS: (keyof CourseMetadataResult)[] = [
+  'subtitle', 'courseCode', 'institution', 'department', 'subject', 'keywords',
+  'canonicalUrl', 'lastUpdated', 'academicLevel', 'difficulty', 'prerequisites',
+  'learningObjectives', 'instructors', 'requiredTextbooks', 'totalDuration',
+  'weeksCount', 'modulesCount', 'lessonsCount', 'weeklyWorkload', 'startDate',
+  'endDate', 'deliveryMode', 'pacing', 'certificate', 'credits',
+  'assessmentSummary', 'gradingPolicy', 'fee', 'isFree',
+];
+
+/**
+ * Merge per-page metadata results. First-wins per field: the earliest page
+ * (in retrieval order) that supplied a value keeps it, and the field's
+ * sourceUrl identifies that page. Later pages contribute only fields the
+ * earlier ones left unknown — conflicting values are NOT silently
+ * overwritten; they surface as additional entries instead.
+ */
+export function mergeCourseMetadata(
+  pages: { url: string; meta: CourseMetadataResult }[],
+): CourseMetadataResult {
+  if (pages.length === 0) {
+    return extractCourseMetadata('', '', undefined, [], '');
+  }
+  if (pages.length === 1) return pages[0].meta;
+
+  const base = pages[0].meta;
+  const merged: Mutable<CourseMetadataResult> = { ...base, additionalMetadata: [...base.additionalMetadata] };
+  const conflicts: CourseMetadataResult['additionalMetadata'] = [];
+
+  for (const { url, meta } of pages.slice(1)) {
+    for (const key of FIELD_KEYS) {
+      const current = merged[key] as ProvenancedField<unknown> | undefined;
+      const incoming = meta[key] as ProvenancedField<unknown> | undefined;
+      if (!incoming || incoming.value === null || incoming.value === undefined) continue;
+      if (Array.isArray(incoming.value) && incoming.value.length === 0) continue;
+      const currentEmpty =
+        !current || current.value === null || current.value === undefined ||
+        (Array.isArray(current.value) && current.value.length === 0);
+      if (currentEmpty) {
+        (merged[key] as unknown) = { ...incoming, sourceUrl: incoming.sourceUrl ?? url };
+      } else if (JSON.stringify(current.value) !== JSON.stringify(incoming.value)) {
+        // Conflict: keep the earlier value; record the later one for review.
+        conflicts.push({
+          label: `${String(key)} (also stated on ${url})`,
+          value: String(Array.isArray(incoming.value) ? incoming.value.join('; ') : incoming.value),
+          provenance: incoming.provenance,
+          sourceUrl: incoming.sourceUrl ?? url,
+        });
+      }
+    }
+    // Merge additionalMetadata without label+value duplication.
+    for (const entry of meta.additionalMetadata) {
+      if (!merged.additionalMetadata.some((e) => e.label === entry.label && e.value === entry.value)) {
+        merged.additionalMetadata.push(entry);
+      }
+    }
+    // Union extraction channels.
+    for (const ch of meta.channels) {
+      if (!merged.channels.includes(ch)) merged.channels.push(ch);
+    }
+  }
+  merged.additionalMetadata = [...merged.additionalMetadata, ...conflicts].slice(0, 40);
+  return merged;
 }

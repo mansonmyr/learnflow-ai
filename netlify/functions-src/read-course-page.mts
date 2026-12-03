@@ -49,7 +49,8 @@ import {
   extractWithFirecrawl,
   extractWithLlmScraper,
 } from './scraperAdapters';
-import type { CourseMetadataResult } from './courseMetadata';
+import type { CourseMetadataResult, ProvenancedField } from './courseMetadata';
+import { mergeCourseMetadata } from './courseMetadata';
 import type { NormalisedTable, ExtractedStructure } from './syllabusDiscovery';
 import {
   firecrawlResultProcessable,
@@ -935,10 +936,20 @@ export default async function handler(request: Request): Promise<Response> {
 
     const discoveryNotes: string[] = [];
     let metadataOnlyPages = 0;
+    // 5E.2 P2: ONE overall deadline for the complete multi-page intake
+    // (scheduler waits + retries included). When it passes, discovery stops
+    // launching new requests — already-retrieved pages are preserved and the
+    // partial result is reported with a note.
+    const intakeDeadline = Date.now() + 40_000;
+    let deadlineReached = false;
     if ((firecrawlResult.links?.length ?? 0) > 0) {
       const candidates = scoreSyllabusLinks(firecrawlResult.links ?? [], url.toString(), 6);
       for (const candidate of candidates) {
         if (retrievedPages.length >= 5) break;
+        if (Date.now() >= intakeDeadline) {
+          deadlineReached = true;
+          break;
+        }
         // Validate the destination with the same SSRF/policy gate.
         const dest = validateDestination(candidate.url);
         if (!dest.ok) continue;
@@ -946,12 +957,22 @@ export default async function handler(request: Request): Promise<Response> {
         if (!firecrawlResultProcessable(candidateFetch)) continue;
         const page = parsePage(candidateFetch, candidate.url);
 
-        // Dedupe (§3): a page that is mostly a duplicate of what we already
-        // hold adds nothing to either structure or metadata.
-        const existingText = retrievedPages
+        // Dedupe (§3 / 5E.2 P1A): novelty must be measured on SUBSTANTIVE
+        // page content, not just accepted structural lines. A metadata-only
+        // page (prerequisites/instructors/grading, no schedule) can have
+        // zero acceptedLines — structure-only novelty would reject it at
+        // 0.0 before its metadata is ever retained. Combine both signals:
+        // a page is novel if EITHER its structure OR its raw markdown is
+        // sufficiently novel vs everything already retained.
+        const existingStructural = retrievedPages
           .map((p) => p.structure.acceptedLines.join(' '))
           .join(' ');
-        page.novelFractionValue = novelFraction(page.structure.acceptedLines.join(' '), existingText);
+        const existingSubstantive = retrievedPages
+          .map((p) => p.markdown.slice(0, 20_000))
+          .join(' ');
+        const structuralNovelty = novelFraction(page.structure.acceptedLines.join(' '), existingStructural);
+        const contentNovelty = novelFraction(page.markdown.slice(0, 20_000), existingSubstantive);
+        page.novelFractionValue = Math.max(structuralNovelty, contentNovelty);
         if (page.novelFractionValue < 0.15) continue;
 
         // §1.3: two independent decisions.
@@ -970,29 +991,41 @@ export default async function handler(request: Request): Promise<Response> {
     const syllabusNote = discoveryNotes.length > 0
       ? ` Syllabus pages retrieved: ${discoveryNotes.join('; ')}.`
       : '';
+    const deadlineNote = deadlineReached
+      ? ` Discovery stopped early — the intake time budget was reached with ${retrievedPages.length} page(s) retrieved; remaining candidate pages were not fetched.`
+      : '';
 
     // Structure merge: only structural pages feed the module outline so a
     // metadata-only page cannot inject junk groups.
     const merged = mergeStructures(
       retrievedPages.filter((p) => p.structural).map((p) => ({ structure: p.structure, sourceUrl: p.url })),
     );
-    // §1.2: pass the ACTUAL per-page raw HTML into extractHtmlTables (the
-    // old code fed it acceptedLines text, which contains no <table> markup),
-    // and aggregate Markdown/HTML/tables from EVERY retained page.
-    const allTables = retrievedPages.flatMap((p) => p.tables);
-    const combinedMarkdown = retrievedPages.map((p) => p.markdown).join('\n\n');
-    const combinedHtml = retrievedPages.map((p) => p.html).join('\n');
-    const courseMetadata = extractCourseMetadata(
-      combinedMarkdown || (firecrawlResult.markdown ?? ''),
-      combinedHtml || (firecrawlResult.html ?? ''),
-      {
-        keywords: firecrawlResult.sourceMetadata?.keywords,
-        canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? undefined,
-        openGraph: firecrawlResult.sourceMetadata?.openGraph,
-      },
-      allTables,
-      url.toString(),
-    );
+    // §1.2 + 5E.2 P1B: extract metadata from EACH retained page separately
+    // (with that page's own HTML and Firecrawl metadata) and merge with
+    // first-wins conflict resolution — a conflicting value from a later
+    // page never silently overwrites an earlier one, and every field keeps
+    // the URL of the page it actually came from.
+    const perPageMetadata = retrievedPages.map((p) => ({
+      url: p.url,
+      meta: extractCourseMetadata(
+        p.markdown,
+        p.html,
+        p.url === url.toString()
+          ? {
+              keywords: firecrawlResult.sourceMetadata?.keywords,
+              canonicalUrl: firecrawlResult.sourceMetadata?.canonicalUrl ?? undefined,
+              openGraph: firecrawlResult.sourceMetadata?.openGraph,
+            }
+          : {
+              keywords: p.fetch.sourceMetadata?.keywords,
+              canonicalUrl: p.fetch.sourceMetadata?.canonicalUrl ?? undefined,
+              openGraph: p.fetch.sourceMetadata?.openGraph,
+            },
+        p.tables,
+        p.url,
+      ),
+    }));
+    const courseMetadata = mergeCourseMetadata(perPageMetadata);
     // Page-provenance for the report/UI (§12): which pages were used.
     const pageSources = retrievedPages.map((p) => ({
       url: p.url,
@@ -1008,7 +1041,7 @@ export default async function handler(request: Request): Promise<Response> {
       ok: true,
       outcome: fcSyllabusFound ? 'success' : 'no_syllabus',
       message: fcSyllabusFound
-        ? `Course page retrieved via Firecrawl. ${merged.modules.length} module(s) and ${merged.totalLessons} lesson(s) extracted.${syllabusNote}`
+        ? `Course page retrieved via Firecrawl. ${merged.modules.length} module(s) and ${merged.totalLessons} lesson(s) extracted.${syllabusNote}${deadlineNote}`
         : 'Course information was retrieved via Firecrawl, but no syllabus outline was found. Add an authorised syllabus document or course outline to continue.',
       url: url.toString(),
       content: {
