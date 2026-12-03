@@ -211,7 +211,11 @@ export function parseOutlineText(
     // Lesson lines: bullet/numbered items OR short lines with lesson keywords
     const isBullet = LESSON_PREFIX.test(raw.trim());
     const hasKeyword = LESSON_KEYWORD.test(line);
-    if ((isBullet || hasKeyword) && !isNoise(line) && line.length <= 160) {
+    // A "Label: value" metadata line (Provider/Instructor/Course/Level/…) is
+    // never a lesson, even when the value contains a keyword word like "Lab"
+    // (Phase 5E.1: 'Provider: LearnFlow Test Lab' became a stray lesson).
+    const isMetadataLabel = /^[A-Z][A-Za-z ]{2,30}:\s+\S/.test(line) && !LESSON_KEYWORD.test(line.split(':')[0]);
+    if ((isBullet || (hasKeyword && !isMetadataLabel)) && !isNoise(line) && line.length <= 160) {
       const lessonTitle = line
         .replace(/\s*\((\d+(?:\.\d+)?\s*(?:hours?|hrs?|h\b|minutes?|mins?|m\b)[^)]*)\)\s*/i, '')
         .replace(/\s*,?\s*\d+(?:\.\d+)?\s*(?:hours?|hrs?|h\b|minutes?|mins?|m\b)\s*$/i, '')
@@ -234,10 +238,19 @@ export function parseOutlineText(
       continue;
     }
 
-    // Title candidate: first plausible standalone line before any module
-    if (titleCandidate === null && modules.length === 0 && !isNoise(line) && line.length >= 8 && line.length <= 120 && !hasKeyword) {
-      titleCandidate = line;
-      continue;
+    // Title candidate: first plausible standalone line before any module.
+    // A "Label: value" line (e.g. "Course: X", "Title: X") contributes its
+    // VALUE as the title — the bare label alone is navigation noise.
+    if (titleCandidate === null && modules.length === 0 && !hasKeyword) {
+      const labelMatch = line.match(/^(?:course(?: name| title)?|title|course title)\s*:\s*(.{4,120})$/i);
+      if (labelMatch) {
+        titleCandidate = labelMatch[1].trim();
+        continue;
+      }
+      if (!isNoise(line) && line.length >= 8 && line.length <= 120) {
+        titleCandidate = line;
+        continue;
+      }
     }
 
     // Description candidate: second standalone line before modules

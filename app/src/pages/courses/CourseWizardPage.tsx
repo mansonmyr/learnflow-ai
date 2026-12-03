@@ -874,6 +874,8 @@ export default function CourseWizardPage() {
           consent={aiConsent}
           error={aiError}
           available={aiAvailable}
+          deterministicApplied={autoStructured}
+          deterministicNote={autoStructureNote}
           onConsent={setAiConsent}
           onRun={runAi}
           onText={setAiText}
@@ -2644,6 +2646,8 @@ function AiPanel({
   consent,
   error,
   available,
+  deterministicApplied,
+  deterministicNote,
   onConsent,
   onRun,
   onText,
@@ -2655,6 +2659,11 @@ function AiPanel({
   consent: boolean;
   error: string | null;
   available: boolean;
+  /** Deterministic structure is already applied to the draft (Phase 5E.1:
+   *  the AI path is OPTIONAL refinement — quota exhaustion never blocks
+   *  a usable, structured result). */
+  deterministicApplied: boolean;
+  deterministicNote: string | null;
   onConsent: (v: boolean) => void;
   onRun: () => void;
   onText: (v: string) => void;
@@ -2691,7 +2700,24 @@ function AiPanel({
                 configured AI provider (Google Gemini) for structuring.
               </span>
             </label>
-            {state === 'error' && error && <ErrorMessage message={error} />}
+            {state === 'error' && error && (
+              deterministicApplied ? (
+                <div className="state state-notice" role="status">
+                  <p>
+                    <strong>AI structuring was not run</strong> ({error}) — your course is
+                    still fully structured deterministically and ready to use.
+                  </p>
+                  {deterministicNote && <p className="muted">{deterministicNote}</p>}
+                  <p className="muted">
+                    Continue to the next steps to review the extracted modules, or edit any
+                    field yourself. You can retry AI refinement later (e.g. after the daily
+                    quota resets) via "Re-run structuring".
+                  </p>
+                </div>
+              ) : (
+                <ErrorMessage message={error} />
+              )
+            )}
             <div className="wizard-inline-actions">
               <button type="button" className="btn btn-ghost" onClick={onSkip}>
                 Skip — I'll enter it myself

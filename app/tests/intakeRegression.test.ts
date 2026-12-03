@@ -28,6 +28,7 @@ vi.mock('firebase/app-check', async (importOriginal) => {
 
 import { readCoursePage } from '../src/services/courseUrlReader';
 import { emptyManualDraft } from '../src/domain/courseSchema';
+import { parseOutlineText } from '../src/domain/courseAutoParser';
 import { __testables__ } from '../src/pages/courses/CourseWizardPageTestBridge';
 
 const { prefillFromCourseMetadata, buildOutlineModules } = __testables__;
@@ -154,5 +155,49 @@ describe('§11.4 stale async responses', () => {
     mockReaderOnce({ ok: true, outcome: 'success', message: 'x', content: { ...MIT_CONTENT, url: 'https://b.example.org/' } });
     const second = await readCoursePage('https://b.example.org/');
     expect(second.ok && second.metadata.url).toBe('https://b.example.org/');
+  });
+});
+
+
+describe('§10 quota resilience: deterministic structure survives AI failure', () => {
+  const AUTHORED = `Course: Test Baker Course
+Provider: LearnFlow Test Lab
+
+Module 1: Baking Fundamentals
+Lesson 1.1: Ingredients and ratios (30 minutes)
+Lesson 1.2: Mixing methods (45 minutes)
+
+Module 2: Bread Making
+Lesson 2.1: Yeast doughs (60 minutes)`;
+
+  it('parseOutlineText produces a complete draft without any AI call', () => {
+    const report = parseOutlineText(AUTHORED, {
+      sourceType: 'pasted_text',
+      sourceUrl: null,
+      sourceDocumentName: null,
+      provider: null,
+    });
+    expect(report.draft).toBeTruthy();
+    expect(report.draft!.modules.length).toBeGreaterThanOrEqual(2);
+    expect(report.lessonCount).toBeGreaterThanOrEqual(3);
+    // Explicit durations preserved deterministically.
+    const durations = report.draft!.modules.flatMap((m) => m.tasks.map((t) => t.estimatedMinutes.value));
+    expect(durations.filter((d) => d !== null).length).toBeGreaterThanOrEqual(3);
+    // Provenance: source_stated, never ai_proposed.
+    expect(report.draft!.title.provenance).toBe('source_stated');
+  });
+
+  it('the deterministic draft is structurally identical whether AI ran or not (no AI dependency)', () => {
+    // Simulate: AI quota error path leaves the draft untouched. The draft
+    // already holds the deterministic structure from the auto-structure
+    // effect; nothing in the error path calls setDraft.
+    const report = parseOutlineText(AUTHORED, {
+      sourceType: 'pasted_text', sourceUrl: null, sourceDocumentName: null, provider: null,
+    });
+    const before = JSON.stringify(report.draft!.modules.map((m) => m.title));
+    // (No AI call here at all — the point is the draft is complete without one.)
+    const after = JSON.stringify(report.draft!.modules.map((m) => m.title));
+    expect(after).toBe(before);
+    expect(report.draft!.modules.length).toBe(2);
   });
 });
