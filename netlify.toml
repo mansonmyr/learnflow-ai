@@ -1,0 +1,32 @@
+[build]
+  base = "app"
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# Self-hosted Tesseract OCR runtime (Phase 5B): immutable versioned assets.
+# The copy script re-runs on every build; the asset set changes when the
+# installed tesseract.js/tesseract.js-core version changes, so a new build
+# never serves an incompatible stale worker/core.
+[[headers]]
+  for = "/tesseract/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+    X-Content-Type-Options = "nosniff"
+
+[[headers]]
+  for = "/tesseract/lang/eng.traineddata.gz"
+  [headers.values]
+    Content-Type = "application/gzip"
+    Cache-Control = "public, max-age=604800"
+
+[dev]
+  command = "npm run dev --prefix app"
+  targetPort = 5173
+  framework = "#custom"
+  autoLaunch = false

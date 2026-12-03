@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "types": ["node"],
+    "typeRoots": ["../app/node_modules/@types"],
+    "paths": {
+      "firebase-admin/*": ["../app/node_modules/firebase-admin/lib/*"],
+      "firebase-admin": ["../app/node_modules/firebase-admin/lib/index.d.ts"],
+      "@netlify/functions": ["../app/node_modules/@netlify/functions/dist/main.d.ts"]
+    }
+  },
+  "include": ["functions-src/*.mts"]
+}

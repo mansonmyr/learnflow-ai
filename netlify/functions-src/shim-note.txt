@@ -1,0 +1,3 @@
+The bundled read-course-page.cjs uses esbuild format=cjs which wraps the ESM
+default export as exports.default. lambda-local expects module.exports itself.
+Fix: bundle with format=esm into .mjs — Netlify dev supports .mjs functions.
