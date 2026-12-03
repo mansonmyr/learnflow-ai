@@ -6,7 +6,7 @@ LearnFlow AI is a personal learning workspace for independent online learners an
 
 **Product line:** Turn your course into a study plan you can actually keep.
 
-## 1. Hackathon aim and rationale
+## 1. Aim and rationale
 
 Self-directed learners often receive course information in several formats: a course page, a PDF syllabus, screenshots, a module list, or notes they have collected themselves. Before studying, they must identify the lessons, estimate the time required, decide when to work, and keep track of what has been completed. These tasks are usually spread across a learning platform, a calendar, a timer and a personal task list.
 
