@@ -132,25 +132,25 @@ describe('coursera wizard-state and permission gates', () => {
     ).rejects.not.toThrow(/not permitted yet/);
   });
 
-  it('8. Udemy restrictions unchanged: manual-only capability, no API, server gate decides', async () => {
-    // The server capability gate returns policy_restricted (mocked here);
-    // the client maps it to retrieval_prohibited honestly.
+  it('8. Udemy now allowed for automated retrieval (OWNER DECISION 2026-12-03); client maps policy_restricted honestly if the server ever returns it', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () =>
       new Response(
         JSON.stringify({
           ok: false,
           outcome: 'policy_restricted',
-          message: 'udemy.com automated retrieval is not permitted yet (manual_import_only).',
+          message: 'udemy.com automated retrieval is not permitted yet.',
           url: 'https://www.udemy.com/course/test/',
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       ),
     );
+    // The honest mapping stays: if the server ever reports policy_restricted,
+    // the client surfaces retrieval_prohibited.
     const result = await readCoursePage('https://www.udemy.com/course/test/');
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.status).toBe('retrieval_prohibited');
     expect(adapterFor('www.udemy.com').fetchViaApi).toBeUndefined();
-    expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('manual_import_only');
+    expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('public_page_reader_allowed');
   });
 
   it('9. Microsoft Learn import unchanged: documented API = granted permissions', async () => {

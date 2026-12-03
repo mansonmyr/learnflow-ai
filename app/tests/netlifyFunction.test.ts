@@ -67,11 +67,15 @@ describe('netlify function — pipeline pieces (real code)', () => {
     expect(gh.parseCourseId(new URL('https://github.com/walkinglabs/learn-harness-engineering'))).toBe('walkinglabs/learn-harness-engineering');
   });
 
-  it('adapter capabilities gate automated retrieval: Udemy/FutureLearn manual-only, edX requires review', () => {
-    expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('manual_import_only');
-    expect(adapterFor('www.futurelearn.com').capabilities.publicPageReader).toBe('manual_import_only');
-    expect(adapterFor('www.edx.org').capabilities.publicPageReader).toBe('page_reader_requires_review');
-    // Coursera routes through its catalog API adapter.
+  it('adapter capabilities: Udemy/FutureLearn/edX/Coursera allowed (OWNER DECISION 2026-12-03)', () => {
+    expect(adapterFor('www.udemy.com').capabilities.publicPageReader).toBe('public_page_reader_allowed');
+    expect(adapterFor('www.futurelearn.com').capabilities.publicPageReader).toBe('public_page_reader_allowed');
+    expect(adapterFor('www.edx.org').capabilities.publicPageReader).toBe('public_page_reader_allowed');
+    expect(adapterFor('www.coursera.org').capabilities.publicPageReader).toBe('public_page_reader_allowed');
+    // Unrelated gates unchanged.
+    expect(adapterFor('github.com').capabilities.publicPageReader).toBe('page_reader_requires_review');
+    expect(adapterFor('openedx.org').capabilities.publicPageReader).toBe('page_reader_requires_review');
+    // Coursera still routes through its catalog API adapter first.
     expect(adapterFor('www.coursera.org').fetchViaApi).toBeDefined();
   });
 });

@@ -553,7 +553,11 @@ const COURSERA_ADAPTER: CourseProviderAdapter = {
     // Catalog endpoints respond publicly, but they are NOT documented as an
     // authorised Developer Program API; data use needs the agreement.
     officialApi: 'approval_required',
-    publicPageReader: 'manual_import_only',
+      // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+      // permitted via Firecrawl despite documented provider terms — this
+      // reverses the earlier approval_required gate on the owner's
+      // instruction. AI-processing/storage gates elsewhere are unchanged.
+      publicPageReader: 'public_page_reader_allowed',
   },
   apiDocsUrl: 'https://dev.coursera.com/',
   apiRequirements:
@@ -606,11 +610,15 @@ const FUTURELEARN_ADAPTER: CourseProviderAdapter = {
   parseCourseId: (url) => url.pathname.match(/^\/courses\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: 'approval_required',
-    publicPageReader: 'manual_import_only',
+      // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+      // permitted via Firecrawl despite documented provider terms — this
+      // reverses the earlier approval_required gate on the owner's
+      // instruction. AI-processing/storage gates elsewhere are unchanged.
+      publicPageReader: 'public_page_reader_allowed',
   },
   apiDocsUrl: null,
   apiRequirements:
-    'FutureLearn does not publish a public catalogue API for third parties. Automated page retrieval is disabled pending explicit authorisation; learners retain link saving, paste and manual entry.',
+    'FutureLearn does not publish a public catalogue API for third parties. OWNER DECISION (2026-12-03): automated page retrieval via Firecrawl is permitted by the product owner; earlier restriction lifted.',
   availableFields: null,
   dataUseRestrictions:
     'FutureLearn terms restrict automated access. Manual workflows remain fully available.',
@@ -626,7 +634,11 @@ const UDEMY_ADAPTER: CourseProviderAdapter = {
     // udemy.com/developers/affiliate/ — page now 403s). No verified
     // operational marketplace API route exists for third parties today.
     officialApi: 'approval_required',
-    publicPageReader: 'manual_import_only',
+      // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+      // permitted via Firecrawl despite documented provider terms — this
+      // reverses the earlier approval_required gate on the owner's
+      // instruction. AI-processing/storage gates elsewhere are unchanged.
+      publicPageReader: 'public_page_reader_allowed',
   },
   apiDocsUrl: 'https://www.udemy.com/developers/affiliate/',
   apiRequirements:
@@ -645,10 +657,11 @@ const EDX_ADAPTER: CourseProviderAdapter = {
   parseCourseId: (url) => url.pathname.match(/^\/course\/([a-z0-9-]+)/i)?.[1] ?? null,
   capabilities: {
     officialApi: 'approval_required',
-    // Phase 5A: automated page retrieval is blocked pending explicit
-    // authorisation review. Learners retain link saving, paste and manual
-    // entry workflows.
-    publicPageReader: 'page_reader_requires_review',
+      // OWNER DECISION (2026-12-03, Kai): automated retrieval explicitly
+      // permitted via Firecrawl despite documented provider terms — this
+      // reverses the earlier approval_required gate on the owner's
+      // instruction. AI-processing/storage gates elsewhere are unchanged.
+      publicPageReader: 'public_page_reader_allowed',
   },
   apiDocsUrl: 'https://docs.edx.org/',
   apiRequirements:

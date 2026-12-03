@@ -74,13 +74,14 @@ describe('Coursera E2E through the actual handler (live API)', () => {
     expect(body.content?.provider).toBe('Coursera');
   }, 90_000);
 
-  it('Udemy remains policy-restricted through the same handler', async () => {
+  it('Udemy is no longer policy-restricted (OWNER DECISION 2026-12-03): retrieval proceeds', async () => {
     const response = await handler(
       makeRequest({ url: 'https://www.udemy.com/course/anything/' }),
     );
     const body = (await response.json()) as { ok: boolean; outcome: string };
-    expect(body.ok).toBe(false);
-    expect(body.outcome).toBe('policy_restricted');
+    // The capability gate no longer blocks Udemy — the request proceeds to
+    // retrieval (which may succeed or fail on its own merits).
+    expect(body.outcome).not.toBe('policy_restricted');
   });
 
   it('invalid URL is rejected with invalid_request', async () => {

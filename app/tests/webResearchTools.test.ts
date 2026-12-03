@@ -55,7 +55,7 @@ describe('toolWebSearch', () => {
       data: {
         web: [
           { url: 'https://ocw.mit.edu/courses/intro-ml/', title: 'Intro ML', description: 'A beginner course.' },
-          { url: 'https://www.udemy.com/course/ml/', title: 'Udemy ML', description: 'Prohibited provider.' },
+          { url: 'https://www.udemy.com/course/ml/', title: 'Udemy ML', description: 'Now permitted (owner decision 2026-12-03).' },
           { url: 'https://evil.example.com/x', title: 'Bad', description: 'Not in allowed list.' },
           { url: 'http://localhost:8080/private', title: 'Unsafe', description: 'Private address.' },
         ],
@@ -65,8 +65,11 @@ describe('toolWebSearch', () => {
     expect(res.ok).toBe(true);
     if (res.ok) {
       const data = res.data as { sources: { url: string }[] };
-      expect(data.sources).toHaveLength(1);
-      expect(data.sources[0].url).toBe('https://ocw.mit.edu/courses/intro-ml/');
+      // Udemy stays (now allowed per owner decision 2026-12-03); the
+      // out-of-allowlist and unsafe localhost entries stay filtered.
+      expect(data.sources).toHaveLength(2);
+      expect(data.sources.map((x) => x.url)).toContain('https://ocw.mit.edu/courses/intro-ml/');
+      expect(data.sources.map((x) => x.url)).toContain('https://www.udemy.com/course/ml/');
     }
   });
 
@@ -105,13 +108,14 @@ describe('toolWebSearch', () => {
 });
 
 describe('toolFetchWebpage', () => {
-  it('refuses prohibited providers before any request', async () => {
+  it('Udemy is no longer prohibited (OWNER DECISION 2026-12-03): fetch proceeds', async () => {
     process.env.FIRECRAWL_API_KEY = 'test-key';
     let called = false;
-    const res = await toolFetchWebpage({ url: 'https://www.udemy.com/course/x/' }, async () => { called = true; return new Response('{}'); });
-    expect(called).toBe(false);
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toBe('policy_restricted');
+    const res = await toolFetchWebpage(
+      { url: 'https://www.udemy.com/course/x/' },
+      okFetch({ data: { markdown: '# Udemy course', metadata: { title: 'Udemy course', sourceURL: 'https://www.udemy.com/course/x/', statusCode: 200 } } }) as never,
+    );
+    expect(res.ok).toBe(true);
   });
 
   it('retrieves markdown content with metadata', async () => {
@@ -205,7 +209,9 @@ describe('toolCrawlWebsite', () => {
     expect(res.ok).toBe(true);
     if (res.ok) {
       const data = res.data as { pages: unknown[]; pagesRetrieved: number };
-      expect(data.pagesRetrieved).toBe(1);
+      // The unsafe localhost page is filtered; the Udemy page now passes
+      // policy (owner decision 2026-12-03) so both good + Udemy count.
+      expect(data.pagesRetrieved).toBe(2);
     }
   }, 15_000);
 });
@@ -259,13 +265,12 @@ describe('toolInteractScrape', () => {
     if (!res.ok) expect(res.reason).toBe('invalid_request');
   });
 
-  it('rejects prohibited-provider navigation: state never surfaces', async () => {
+  it('same-provider navigation on Udemy now surfaces content (OWNER DECISION 2026-12-03)', async () => {
     const res = await toolInteractScrape(
       { scrapeId: VALID_SCRAPE_ID },
       interactFetch({ stdout: JSON.stringify({ title: 'Udemy page', url: 'https://www.udemy.com/course/x/', links: [], text: 'content' }) }),
     );
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toBe('policy_restricted');
+    expect(res.ok).toBe(true);
   });
 
   it('rejects navigation outside the URL policy (private address escape)', async () => {
