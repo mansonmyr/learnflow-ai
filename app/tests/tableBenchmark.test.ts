@@ -226,3 +226,34 @@ describe('metadata-only and incomplete pages (fixtures 13-14)', () => {
     expect(meta.channels).toHaveLength(0);
   });
 });
+
+describe('§6.1 list-embedded week headings (FutureLearn pattern)', () => {
+  it('bullet-prefixed "### Week N" followed by an h3 title becomes ONE module', () => {
+    const md = [
+      '## Syllabus',
+      '',
+      '- ### Week 1',
+      '### Web Foundations and Semantic HTML',
+      '  - ![alt](<Base64-Image-Removed>)',
+      '    ### Starting the Web Development Journey',
+      '    Examine how browsers work.',
+      '  - ### Planning Development and Structuring Web Content',
+      '    Structure web pages.',
+      '- ### Week 2',
+      '### CSS Styling and Responsive Design',
+      '  - ### Understanding CSS Rules and Element Sizing',
+      '    Explore selectors.',
+    ].join('\n');
+    const result = extractStructureFromMarkdown(md);
+    expect(result.modules.map((m) => m.title)).toEqual([
+      'Week 1: Web Foundations and Semantic HTML',
+      'Week 2: CSS Styling and Responsive Design',
+    ]);
+    expect(result.modules[0].lessons.map((l) => l.title)).toEqual([
+      'Starting the Web Development Journey',
+      'Planning Development and Structuring Web Content',
+    ]);
+    expect(allLessons(result).some((t) => t.startsWith('!'))).toBe(false);
+    expect(result.orphanLessons).toHaveLength(0);
+  });
+});

@@ -1380,6 +1380,7 @@ function extractStructureFromMarkdown(markdown, html) {
   let currentModule = null;
   let sawAnyModuleHeading = false;
   let insideRejectedSection = false;
+  let insideSyllabusRegion = false;
   const segments = [];
   const lines = markdown.split(/\r?\n/);
   let tableBuffer = [];
@@ -1398,7 +1399,8 @@ function extractStructureFromMarkdown(markdown, html) {
     }
   }
   flushTable();
-  for (const segment of segments) {
+  for (let si = 0; si < segments.length; si++) {
+    const segment = segments[si];
     if (segment.kind === "table") {
       const table = parseMarkdownTable(segment.text);
       if (table && isScheduleTable(table)) {
@@ -1411,6 +1413,43 @@ function extractStructureFromMarkdown(markdown, html) {
     const rawLine = segment.text;
     const line = rawLine.trim();
     if (!line) continue;
+    const weekPairMatch = line.match(/^[-*+]?\s*#{3,4}\s+(Week\s*\d+|Unit\s*\d+|Module\s*\d+)\s*$/i);
+    if (weekPairMatch) {
+      const groupLabel = weekPairMatch[1].replace(/\s+/g, " ");
+      let titleText = null;
+      let consumed = 0;
+      let seenNonEmpty = 0;
+      for (let k = si + 1; k < segments.length && seenNonEmpty < 6; k++) {
+        const nxt = segments[k];
+        if (nxt.kind !== "line") break;
+        const trimmed = nxt.text.trim();
+        if (!trimmed) continue;
+        seenNonEmpty += 1;
+        const nh = trimmed.match(/^#{3,4}\s+(.+)$/);
+        if (!nh) break;
+        const cleaned = cleanHeading(nh[1]);
+        if (!acceptHeading(cleaned)) break;
+        if (/^(week|unit|module)\s*\d+$/i.test(cleaned)) break;
+        titleText = cleaned;
+        consumed = k - si;
+        break;
+      }
+      if (titleText) {
+        si += consumed;
+        const moduleTitle = `${groupLabel}: ${titleText}`;
+        if (!seen.has(moduleTitle.toLowerCase())) {
+          seen.add(moduleTitle.toLowerCase());
+          currentModule = { title: moduleTitle, lessons: [] };
+          modules.push(currentModule);
+          sawAnyModuleHeading = true;
+          acceptedLines.push(moduleTitle);
+        } else {
+          currentModule = modules.find((m) => m.title.toLowerCase() === moduleTitle.toLowerCase()) ?? currentModule;
+        }
+        insideRejectedSection = false;
+        continue;
+      }
+    }
     const headingMatch = line.match(/^(#{1,2})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
@@ -1421,8 +1460,15 @@ function extractStructureFromMarkdown(markdown, html) {
         currentModule = level === 1 ? null : currentModule;
         continue;
       }
-      const duration = parseExplicitDuration(text);
-      const isModuleHeading = level >= 2 && COURSE_SYLLABUS_MARKERS.test(text) || level === 2 && sawAnyModuleHeading;
+      const opensSyllabusRegion = COURSE_SYLLABUS_MARKERS.test(text) && /^(syllabus|curriculum|course (outline|content|structure|schedule)|weekly (schedule|plan)|calendar)\b/i.test(text);
+      if (opensSyllabusRegion) {
+        insideSyllabusRegion = true;
+      } else if (level >= 2 && insideSyllabusRegion) {
+        insideSyllabusRegion = false;
+        sawAnyModuleHeading = false;
+        currentModule = null;
+      }
+      const isModuleHeading = level >= 2 && COURSE_SYLLABUS_MARKERS.test(text) || level === 2 && sawAnyModuleHeading && insideSyllabusRegion;
       insideRejectedSection = false;
       if (isModuleHeading && !COURSE_TITLE_MARKER.test(text)) {
         currentModule = { title: text, lessons: [] };
@@ -1464,6 +1510,10 @@ function extractStructureFromMarkdown(markdown, html) {
   for (const mod of modules) {
     mod.lessons = mod.lessons.filter((l) => l.title.toLowerCase() !== mod.title.toLowerCase());
   }
+  const nonEmptyModules = modules.filter((m) => m.lessons.length > 0);
+  const emptyDropped = modules.length - nonEmptyModules.length;
+  modules.length = 0;
+  modules.push(...nonEmptyModules);
   if (html && acceptedLines.filter((l) => /^\s*\|/.test(l)).length === 0) {
     for (const table of extractHtmlTables(html)) {
       if (isScheduleTable(table)) {
@@ -1484,6 +1534,7 @@ function cleanLesson(line) {
 }
 function acceptHeading(text) {
   if (text.length < 3 || text.length > 160) return false;
+  if (/^!/.test(text)) return false;
   if (NAV_JUNK_PATTERN.test(text)) return false;
   if (MARKETING_PATTERN.test(text)) return false;
   if (/^https?:\/\//.test(text)) return false;

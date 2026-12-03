@@ -470,6 +470,7 @@ export function extractStructureFromMarkdown(
   let currentModule: ExtractedModule | null = null;
   let sawAnyModuleHeading = false;
   let insideRejectedSection = false;
+  let insideSyllabusRegion = false;
 
   // Split into segments: consecutive table lines stay together so each
   // markdown table reaches the table parser as one block.
@@ -492,7 +493,8 @@ export function extractStructureFromMarkdown(
   }
   flushTable();
 
-  for (const segment of segments) {
+  for (let si = 0; si < segments.length; si++) {
+    const segment = segments[si];
     if (segment.kind === 'table') {
       const table = parseMarkdownTable(segment.text);
       if (table && isScheduleTable(table)) {
@@ -507,6 +509,60 @@ export function extractStructureFromMarkdown(
     const line = rawLine.trim();
     if (!line) continue;
 
+    // h3/h4 heading lines are handled AFTER this block (lesson candidates)
+    // EXCEPT the FutureLearn pattern (§6.1): "### Week N" (optionally
+    // bullet-prefixed) immediately followed by another h3 carrying the
+    // week's real title. That pair is ONE module: "Week N: <title>".
+    //
+    // §6.5: when a syllabus REGION is active (an h1/h2 heading matched the
+    // syllabus vocabulary, e.g. "## Syllabus"), the NEXT h1/h2 heading
+    // CLOSES it. Later h2 sections on the same page ("Prove you're job
+    // ready", "Learning on FutureLearn", "Other courses in …") are page
+    // scaffolding, never modules.
+    const weekPairMatch = line.match(/^[-*+]?\s*#{3,4}\s+(Week\s*\d+|Unit\s*\d+|Module\s*\d+)\s*$/i);
+    if (weekPairMatch) {
+      const groupLabel = weekPairMatch[1].replace(/\s+/g, ' ');
+      // Look ahead: next non-empty segment that is also an h3/h4 heading
+      // and NOT another group label → the week's title. Blank lines are
+      // skipped (Firecrawl leaves runs of them between the pair — up to 14
+      // observed on FutureLearn), so the window counts NON-EMPTY segments.
+      let titleText: string | null = null;
+      let consumed = 0;
+      let seenNonEmpty = 0;
+      for (let k = si + 1; k < segments.length && seenNonEmpty < 6; k++) {
+        const nxt = segments[k];
+        if (nxt.kind !== 'line') break;
+        const trimmed = nxt.text.trim();
+        if (!trimmed) continue;
+        seenNonEmpty += 1;
+        const nh = trimmed.match(/^#{3,4}\s+(.+)$/);
+        if (!nh) break;
+        const cleaned = cleanHeading(nh[1]);
+        if (!acceptHeading(cleaned)) break;
+        if (/^(week|unit|module)\s*\d+$/i.test(cleaned)) break; // another group
+        titleText = cleaned;
+        consumed = k - si;
+        break;
+      }
+      if (titleText) {
+        si += consumed;
+        const moduleTitle = `${groupLabel}: ${titleText}`;
+        if (!seen.has(moduleTitle.toLowerCase())) {
+          seen.add(moduleTitle.toLowerCase());
+          currentModule = { title: moduleTitle, lessons: [] };
+          modules.push(currentModule);
+          sawAnyModuleHeading = true;
+          acceptedLines.push(moduleTitle);
+        } else {
+          currentModule = modules.find((m) => m.title.toLowerCase() === moduleTitle.toLowerCase()) ?? currentModule;
+        }
+        insideRejectedSection = false;
+        continue;
+      }
+      // No title heading follows: fall through to normal handling (the
+      // group label becomes a lesson-candidate h3, as before).
+    }
+
     const headingMatch = line.match(/^(#{1,2})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
@@ -517,12 +573,24 @@ export function extractStructureFromMarkdown(
         currentModule = level === 1 ? null : currentModule;
         continue;
       }
-      const duration = parseExplicitDuration(text);
       // A module heading: h1/h2 with syllabus vocabulary or any h2 inside a
       // syllabus region. A plain document h1 title is not a module.
+      // Syllabus-region tracking: an h1/h2 whose text matches the syllabus
+      // vocabulary opens the region; the next h1/h2 closes it.
+      const opensSyllabusRegion =
+        COURSE_SYLLABUS_MARKERS.test(text) &&
+        /^(syllabus|curriculum|course (outline|content|structure|schedule)|weekly (schedule|plan)|calendar)\b/i.test(text);
+      if (opensSyllabusRegion) {
+        insideSyllabusRegion = true;
+      } else if (level >= 2 && insideSyllabusRegion) {
+        // The syllabus section ended. Stop treating later h2s as modules.
+        insideSyllabusRegion = false;
+        sawAnyModuleHeading = false;
+        currentModule = null;
+      }
       const isModuleHeading =
         (level >= 2 && COURSE_SYLLABUS_MARKERS.test(text)) ||
-        (level === 2 && sawAnyModuleHeading);
+        (level === 2 && sawAnyModuleHeading && insideSyllabusRegion);
       insideRejectedSection = false;
       if (isModuleHeading && !COURSE_TITLE_MARKER.test(text)) {
         currentModule = { title: text, lessons: [] };
@@ -571,6 +639,16 @@ export function extractStructureFromMarkdown(
   for (const mod of modules) {
     mod.lessons = mod.lessons.filter((l) => l.title.toLowerCase() !== mod.title.toLowerCase());
   }
+
+  // §6.5: a module heading with NO accepted lessons under it is page
+  // scaffolding ("Who is the course for?", "Other courses in …"), not
+  // course structure. Drop empty modules — but never drop the week-pair
+  // modules just because Firecrawl collapsed their lessons (they keep
+  // lessons; this only removes truly empty groups).
+  const nonEmptyModules = modules.filter((m) => m.lessons.length > 0);
+  const emptyDropped = modules.length - nonEmptyModules.length;
+  modules.length = 0;
+  modules.push(...nonEmptyModules);
 
   // HTML recovery (§6.1): when Firecrawl's markdown conversion lost the
   // tables (no markdown tables were found) but the page HTML has real
@@ -623,6 +701,8 @@ function cleanLesson(line: string): string {
 /** Heading accept/reject: junk + marketing filters, min length. */
 function acceptHeading(text: string): boolean {
   if (text.length < 3 || text.length > 160) return false;
+  // Image fragments: '![alt](...)' remnants or '!(alt)' after Base64 removal.
+  if (/^!/.test(text)) return false;
   if (NAV_JUNK_PATTERN.test(text)) return false;
   if (MARKETING_PATTERN.test(text)) return false;
   if (/^https?:\/\//.test(text)) return false;

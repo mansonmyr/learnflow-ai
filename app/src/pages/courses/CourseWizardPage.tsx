@@ -2113,9 +2113,16 @@ function TaskListEditor({
     <div className="task-list">
       <div className="task-list-header">
         <h4>Lessons / assignments</h4>
-        <button type="button" className="btn btn-secondary" onClick={addTask}>
-          Add task
-        </button>
+        <div className="wizard-inline-actions">
+          {tasks.length > 0 && (
+            <button type="button" className="btn btn-ghost" onClick={() => onChange([])}>
+              Delete all
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={addTask}>
+            Add task
+          </button>
+        </div>
       </div>
       {tasks.length === 0 && <p className="muted">No tasks in this module yet.</p>}
       {tasks.map((task, index) => (
