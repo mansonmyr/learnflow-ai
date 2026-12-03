@@ -1,5 +1,7 @@
 # LearnFlow AI
 
+<img width="1920" height="1080" alt="Product Banner_LearnFlow" src="https://github.com/user-attachments/assets/b83f2f00-89ae-475f-b668-00a71b0c4f7c" />
+
 **Jom Bina Hackathon project | Product overview, features and technology**
 
 LearnFlow AI is a personal learning workspace for independent online learners and working adults. It helps turn course information into an editable workload, fit that workload around a learner's actual availability, track focused study time, and revise a plan after a missed session.
