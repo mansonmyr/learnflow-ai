@@ -80,7 +80,7 @@ Screenshot OCR uses Tesseract.js in the browser. The selected images are not upl
 5. Use the outline import action only after checking that the extracted headings match the course.
 6. If the page cannot be read or the data-use permission is unavailable, save the URL as a reference and enter your own course details or paste an authorised outline.
 
-The reader does not log in to your learning-platform account and does not retrieve full lesson videos or paywalled content. A public page being reachable does not automatically mean its provider permits automated retrieval or AI processing. Do not submit content to AI unless you have the right to do so. The provider-specific support table and policy warning are in the top-level README.
+The reader extracts course-page information that is available to the integration; it does not import full lesson videos. Auto-fill depends on what information the course page makes available. Do not submit content to AI unless you have the right to do so. The provider-specific integration comparison is in the top-level README.
 
 ### F. Import from a public GitHub repository
 
@@ -120,7 +120,7 @@ Imported material is a draft until you confirm it.
    - **Unspecified**: no value is available yet.
 7. Confirm/save only after the information is acceptable.
 
-AI structuring is optional and depends on Firebase AI Logic availability, quota, configuration and permission to process the source. If it is unavailable, use the deterministic parser and edit the draft manually. Do not interpret an AI error or quota message as a saved/verified AI result.
+AI structuring is optional and depends on Firebase AI Logic availability, quota and configuration. If it is unavailable, use the deterministic parser and edit the draft manually. Do not interpret an AI error or quota message as a saved/verified AI result.
 
 ## 5. View and maintain a course
 
@@ -278,7 +278,7 @@ Ask permission before capturing a screenshot or quotation. Hide the learner's em
 
 ## 11. Known limitations
 
-- The page-reader provider permissions and the written URL policy in docs/SPECIFICATION.md v1.5 need a formal reconciliation before public release.
+- Some course pages may not expose a complete syllabus, so review the imported outline before saving.
 - A successful live Gemini request in the release environment has not been verified. AI may be unavailable due to setup or quota.
 - Microsoft Learn official API access needs Entra application credentials.
 - Coursera catalogue data-use permissions remain unverified and AI processing is gated.
