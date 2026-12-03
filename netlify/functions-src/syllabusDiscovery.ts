@@ -264,6 +264,15 @@ function tableToStructure(
   let lastGroup = '';
   let currentModule: ExtractedModule | null = null;
 
+  // Group header context: when the group column holds bare numbers or
+  // short codes ("1", "A"), prefix the column header so the module reads
+  // "Week 1", "Unit A" — preserving the source's own label.
+  const groupHeader = groupIdx >= 0 ? table.headers[groupIdx].replace(/[*_`#]/g, '').trim() : '';
+  const groupLabel = /^(week|module|unit|chapter|section|part|lesson|session)s?\b/i.exec(groupHeader)?.[1] ?? '';
+  const needsLabel = (t: string) =>
+    Boolean(groupLabel) && t.length > 0 && !new RegExp(`^${groupLabel}\\b`, 'i').test(t) && t.length <= 12;
+  const withLabel = (t: string) => (needsLabel(t) ? `${groupLabel} ${t}` : t);
+
   for (const row of table.rows) {
     const cells = row.map(cleanCell);
     if (!cells.some((c) => c.length >= 3)) continue;
@@ -272,7 +281,7 @@ function tableToStructure(
     // the table has a group column (continuation rows).
     let groupTitle = '';
     if (groupIdx >= 0) {
-      groupTitle = cells[groupIdx];
+      groupTitle = withLabel(cells[groupIdx]);
       if (!groupTitle && lastGroup) groupTitle = lastGroup;
       if (groupTitle) lastGroup = groupTitle;
     }
@@ -280,26 +289,30 @@ function tableToStructure(
     if (isGradingTable) continue; // handled by the metadata layer, not structure
 
     for (const idx of lessonIdxs) {
-      const title = cells[idx];
-      if (!title || title.length < 3 || title.length > 160) continue;
-      if (!acceptHeading(title)) continue;
-      const key = title.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const lesson: ExtractedLesson = { title, durationMinutes: durationFromRow(row) };
-      sink.acceptedLines.push(title);
-      if (groupTitle) {
-        const moduleKey = groupTitle.toLowerCase();
-        if (!currentModule || currentModule.title.toLowerCase() !== moduleKey) {
-          currentModule = sink.modules.find((m) => m.title.toLowerCase() === moduleKey) ?? null;
-          if (!currentModule) {
-            currentModule = { title: groupTitle, lessons: [] };
-            sink.modules.push(currentModule);
+      // A cell may hold several lines (a whole day of lecture + readings +
+      // handouts); each line becomes its own lesson candidate.
+      const lines = cells[idx].split(/\n/).map((s) => s.trim()).filter(Boolean);
+      for (const title of lines) {
+        if (!title || title.length < 3 || title.length > 160) continue;
+        if (!acceptHeading(title)) continue;
+        const key = title.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const lesson: ExtractedLesson = { title, durationMinutes: durationFromRow(row) };
+        sink.acceptedLines.push(title);
+        if (groupTitle) {
+          const moduleKey = groupTitle.toLowerCase();
+          if (!currentModule || currentModule.title.toLowerCase() !== moduleKey) {
+            currentModule = sink.modules.find((m) => m.title.toLowerCase() === moduleKey) ?? null;
+            if (!currentModule) {
+              currentModule = { title: groupTitle, lessons: [] };
+              sink.modules.push(currentModule);
+            }
           }
+          currentModule.lessons.push(lesson);
+        } else {
+          sink.orphanLessons.push(lesson);
         }
-        currentModule.lessons.push(lesson);
-      } else {
-        sink.orphanLessons.push(lesson);
       }
     }
   }
@@ -329,7 +342,19 @@ export function extractHtmlTables(html: string): NormalisedTable[] {
         const attrs = cm[0].slice(0, cm[0].indexOf('>'));
         const colspan = Number(attrs.match(/colspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
         const rowspan = Number(attrs.match(/rowspan\s*=\s*["']?(\d+)/i)?.[1] ?? 1);
-        const text = decodeEntities(cm[2].replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+        // Block-level elements become line breaks so one <td> holding a
+        // whole day (lecture + readings + handouts) keeps its internal
+        // structure and can be split into separate lessons downstream.
+        const text = decodeEntities(
+          cm[2]
+            .replace(/<\/(p|div|li|tr|ul|ol|h[1-6])>/gi, '\n')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<[^>]*>/g, ' '),
+        )
+          .split(/\n/)
+          .map((seg) => seg.replace(/\s+/g, ' ').trim())
+          .filter(Boolean)
+          .join('\n');
         while (grid[rowIndex]?.[col] !== undefined) col += 1; // skip occupied + rowspan continuations
         for (let r = 0; r < rowspan; r++) {
           for (let c = 0; c < colspan; c++) {

@@ -54,7 +54,7 @@ describe('markdown table parsing (GFM)', () => {
 | 2 | Data Types and Variables | Assignment 1 |
 | 3 | Control Flow | Exercise 2 |`;
     const result = extractStructureFromMarkdown(md);
-    expect(result.modules.map((m) => m.title)).toEqual(['1', '2', '3']);
+    expect(result.modules.map((m) => m.title)).toEqual(['Week 1', 'Week 2', 'Week 3']);
     expect(allLessons(result)).toEqual([
       'Introduction to Computing', 'Exercise 1',
       'Data Types and Variables', 'Assignment 1',
@@ -68,7 +68,7 @@ describe('markdown table parsing (GFM)', () => {
 | 1 | Introduction | Programming Basics | Exercise 1 |
 | 2 | Data Types | Control Flow | Assignment 1 |`;
     const result = extractStructureFromMarkdown(md);
-    expect(result.modules.map((m) => m.title)).toEqual(['1', '2']);
+    expect(result.modules.map((m) => m.title)).toEqual(['Week 1', 'Week 2']);
     expect(allLessons(result)).toEqual([
       'Introduction', 'Programming Basics', 'Exercise 1',
       'Data Types', 'Control Flow', 'Assignment 1',
@@ -117,11 +117,11 @@ describe('markdown table parsing (GFM)', () => {
 |  | (continued) Proofs | Ch. 2 |
 | 2 | Sorting | Ch. 3 |`;
     const result = extractStructureFromMarkdown(md);
-    expect(result.modules.map((m) => m.title)).toEqual(['1', '2']);
-    const week1 = result.modules.find((m) => m.title === '1')!;
+    expect(result.modules.map((m) => m.title)).toEqual(['Week 1', 'Week 2']);
+    const week1 = result.modules.find((m) => m.title === 'Week 1')!;
     // Lessons emit row-major across content columns (lecture, then reading).
     expect(week1.lessons.map((l) => l.title)).toEqual(['Intro', 'Ch. 1', '(continued) Proofs', 'Ch. 2']);
-    const week2 = result.modules.find((m) => m.title === '2')!;
+    const week2 = result.modules.find((m) => m.title === 'Week 2')!;
     expect(week2.lessons.map((l) => l.title)).toEqual(['Sorting', 'Ch. 3']);
   });
 
@@ -183,7 +183,7 @@ describe('HTML table recovery (§6.1)', () => {
 
 Some intro text without tables.`;
     const result = extractStructureFromMarkdown(md, html);
-    expect(result.modules.map((m) => m.title)).toEqual(['1', '2']);
+    expect(result.modules.map((m) => m.title)).toEqual(['Week 1', 'Week 2']);
     expect(allLessons(result)).toEqual(['Morning session', 'Afternoon session', 'Testing']);
   });
 });
