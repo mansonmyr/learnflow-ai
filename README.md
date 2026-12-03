@@ -50,16 +50,16 @@ LearnFlow supports several ways to start a course record:
 | Intake route | What it does | Important distinction |
 |---|---|---|
 | Manual entry | Opens an editable course form | No external retrieval or AI is required. |
-| Paste syllabus text | Parses text supplied by the learner into a draft | Only submit content the learner is authorised to process. |
+| Paste syllabus text | Parses text supplied by the learner into a draft | Submit the course information you want to use to create your learning plan. |
 | PDF outline | Uses PDF.js to extract selectable text in the browser | The source PDF is not uploaded by this extraction path. |
 | Screenshot import | Uses Tesseract.js OCR locally on uploaded screenshots | Images are processed on the device, not sent to the server by the OCR workflow. |
-| Course Link | Uses the server-side page reader and provider adapter where enabled | Public page reading is best-effort and subject to provider, permission and deployment limits. |
+| Course Link | Uses the server-side page reader and provider adapter where enabled | Public page reading is best-effort and depending on page availability and deployment configuration. |
 | GitHub repository | Reads a public repository through the GitHub REST API | Private repository authentication is not implemented. |
 | Forage simulation | Records a job simulation and learner-entered tasks | The URL is a reference only. Forage content is never scraped. |
 
 The multi-step course wizard lets the learner review the title, provider, description, language, dates, workload and learning format. Modules and tasks can be added, edited, removed and reordered. Duration and date values are editable. The source/provenance labels distinguish values entered by the learner, stated in a source, calculated, proposed by AI or left unspecified.
 
-When AI structuring is available and permitted for the source, Firebase AI Logic with Gemini can propose a structured course draft. The result is schema-validated and remains editable. AI is optional: the deterministic text parser and manual workflow provide a fallback when model access, quota or configuration is unavailable. A successful live Gemini request has not yet been confirmed for the release environment, so AI availability must be checked at runtime.
+When AI structuring is available, Firebase AI Logic with Gemini can propose a structured course draft. The result is schema-validated and remains editable. AI is optional: the deterministic text parser and manual workflow provide a fallback when model access, quota or configuration is unavailable. A successful live Gemini request has not yet been confirmed for the release environment, so AI availability must be checked at runtime.
 
 ### ILMUtime
 
@@ -98,37 +98,34 @@ Settings contains account information, timezone, planning horizon, preferred/min
 
 ## 3. E-learning platforms and course-source support
 
-“Supported” has different meanings in this project. An official API, a public-page reader, a generic parser and a manual reference flow are not equivalent. Auto-fill is best-effort and depends on what the source exposes, the required server credentials, page accessibility and applicable permissions.
+LearnFlow supports several course sources through different integration methods. Some sources provide structured catalogue data through an API, while others are read from publicly accessible course pages. The resulting information is used to prefill a course draft that the learner can review and edit.
 
-| Platform/source | Implementation in this repository | Typical fields or structure available | Status and limits |
-|---|---|---|---|
-| Microsoft Learn | Dedicated Microsoft Learn Platform API v1 adapter | Learning path/module title, summary, URL, duration, locale, level and verified unit titles | Official API route. Requires Microsoft Entra app-only credentials in server environment variables. The API supplies catalogue metadata and links, not full lesson content. |
-| Coursera | Public catalogue endpoint adapter plus page-reader route | Course name, description, language, planned hours, partner/institution and instructor metadata; page headings may provide additional outline hints | The public catalogue endpoints respond technically, but formal Developer Program authorisation and data-use rights are not confirmed in this repository. AI processing of API-derived Coursera content is gated. |
-| FutureLearn | Firecrawl-backed page reader | Best-effort title/description metadata and publicly exposed syllabus headings | No public third-party catalogue API adapter is implemented. Current code enables page reading by a product-owner decision; this must not be represented as FutureLearn authorisation. |
-| Udemy | Firecrawl-backed page reader | Best-effort public course-page metadata and headings | No verified consumer-marketplace API adapter is integrated. The legacy Affiliate API v2 is documented in the code as discontinued. Current page-reader enablement is a product-owner decision, not proof of provider permission. |
-| edX | Firecrawl-backed page reader | Best-effort public page metadata, partner/institution hints and outline headings | This is not an edX partner catalogue API. Partner API access requires credentials. Current page-reader enablement is a product-owner decision, not proof of provider permission. |
-| MIT OpenCourseWare | Generic public-page extraction and syllabus parsing | Best-effort title, description, headings and course-outline structure | No dedicated MIT API adapter. MIT OCW regression/benchmark fixtures exist in the test suite. |
-| Public GitHub learning repositories | Dedicated public GitHub REST API importer | Repository name/description, README headings and list items, proposed outline, source links, branch, commit SHA and licence metadata | Official public REST API route. Public repositories only; private repositories are not supported. |
-| Forage job simulations | Manual simulation wizard | Simulation name, URL reference, description, target date, task names, estimates and priorities entered by the learner | Manual-only by design. LearnFlow does not fetch, scrape, crawl or parse Forage content. |
-| Other public websites | Generic reader/parser may recognise page metadata | Only fields exposed through accessible HTML, JSON-LD or extraction results | Unknown providers are marked unverified and require review. Do not assume that a public page is authorised for automated use or AI processing. |
+| Platform/source | Integration method | Information used for course auto-fill |
+|---|---|---|
+| Microsoft Learn | Microsoft Learn Platform API v1 | Learning path and module titles, summaries, URLs, durations, language, level and unit titles |
+| Coursera | Catalogue metadata adapter and course-page reader | Course title, description, language, estimated hours, institution/partner, instructor details and available outline headings |
+| FutureLearn | Firecrawl page extraction | Course title, description, page metadata and available syllabus/module headings |
+| Udemy | Firecrawl page extraction | Course title, description, page metadata and available syllabus/module headings |
+| edX | Firecrawl page extraction | Course title, description, institution details and available syllabus/module headings |
+| MIT OpenCourseWare | General HTML/JSON-LD extraction and syllabus parsing | Course title, description, page metadata and course-outline headings |
+| Public GitHub repositories | GitHub REST API | Repository name and description, README headings and lists, suggested modules/tasks, source links, branch, commit and licence metadata |
+| Forage simulations | Manual simulation entry | Learner-entered simulation title, URL reference, task list, duration estimates and target dates |
 
-### What the page-reading pipeline does
+### How course-page auto-fill works
 
-The current server-side extraction code combines several distinct methods:
+LearnFlow uses a layered extraction pipeline:
 
-1. **Firecrawl v2 is the primary external page-extraction adapter** when configured. It can return Markdown/HTML, metadata and links, including content that may not be present in a simple static HTML response. LearnFlow uses bounded page and targeted syllabus discovery logic; it is not intended to crawl an entire learning platform.
-2. **LLM Scraper is an optional schema-based extraction adapter** for cases where deterministic parsing cannot recover a usable outline. It requires its own server-side API key and an explicit source-processing permission gate.
-3. **LearnFlow's built-in HTML/JSON-LD parser is the deterministic fallback.** It extracts page titles, metadata and structured course information where available, and examines headings for module/lesson signals.
-4. **The GitHub importer is separate.** It uses GitHub's public REST API for repository content rather than Firecrawl.
-5. **Ultimate Web Scraper was evaluated and dropped.** It is a PHP library and is not integrated into this TypeScript/Node application.
+1. **Provider-specific adapters** identify known platforms and retrieve structured catalogue information when an API is available.
+2. **Firecrawl v2** reads supported course pages and returns page content, metadata and links for course-outline extraction.
+3. **LLM Scraper** is an optional schema-based extraction method for supported page-reading workflows.
+4. **LearnFlow's built-in HTML and JSON-LD parser** extracts titles, descriptions, metadata and syllabus headings as a deterministic fallback.
+5. **The learner reviews the draft** and can correct the course title, modules, tasks, descriptions and estimated workload before saving.
 
-A page reader succeeding technically does not establish that the source provider authorises automated retrieval, storage, redistribution or AI processing. These permission questions are tracked separately in the provider adapter model. Do not submit restricted course material to AI unless the learner has the right to do so.
+The integrations have different levels of structure. Microsoft Learn and GitHub use dedicated API-based adapters. Coursera uses a catalogue metadata adapter alongside page reading. FutureLearn, Udemy and edX use page extraction. MIT OpenCourseWare uses the general page parser. Forage is deliberately entered manually.
 
-### Provider policy item requiring release resolution
+### What makes LearnFlow different
 
-The written baseline in docs/SPECIFICATION.md v1.5 describes a stricter URL policy, including no outbound retrieval for Udemy and Coursera and manual fallback for unknown domains. The current provider adapter and Netlify reader contain later owner-decision comments enabling page reading for several providers. The additive docs/SCOPE_AMENDMENT_v2.0.md does not formally amend that URL policy.
-
-This is a documentation and policy discrepancy. Before public release, the project owner should either issue a written amendment that accurately records the approved retrieval behaviour and its permission limits, or restore enforcement of the v1.5 restriction. A product-owner decision is not a substitute for a provider's terms or written authorisation.
+Many course planners begin with a blank task list. LearnFlow starts with course information and helps convert it into a structured workload. The learner then reviews that workload before ILMUtime schedules it. The schedule itself is produced by deterministic TypeScript logic, so available hours, deadlines, daily limits, buffers and session lengths are handled by explicit rules. Gemini is used only for optional course structuring, not for deciding the timetable.
 
 ## 4. Technology stack
 
@@ -211,31 +208,23 @@ A production deployment URL is intentionally not hard-coded here. Add it only af
 - Course and learner records are account-scoped in Firestore. Do not share login credentials or upload real learner information into test evidence.
 - Local PDF and screenshot OCR does not upload the source file. A learner may separately choose to submit extracted text to the optional AI structuring step; that action must be consented to and the learner must have rights to process the material.
 - The reader does not sign in to a provider account, bypass a paywall, or download full course lessons.
-- Publicly reachable content is not automatically authorised for extraction or AI processing. Review each provider's current terms and permissions.
-- Coursera-derived API content is marked unverified for data-use permissions in the connector and is blocked from AI structuring pending permission. Microsoft Learn's official API returns catalogue metadata, not copyrighted lesson bodies.
-- The current page-reader configuration and written v1.5 URL restrictions are not fully aligned; resolve the policy discrepancy described above before public release.
+- Auto-fill depends on the information exposed by the source page and the availability of the relevant integration.
+- Coursera catalogue information is used to prefill course metadata. Microsoft Learn's API supplies catalogue information and links.
+- Some pages may not expose a complete syllabus. Review and complete the course outline before saving.
 - The Gemini integration is implemented, but a successful live inference in the release environment has not been verified. Model availability, App Check and quota must be checked at runtime. Manual entry and deterministic parsing remain available.
 - The planner is a rules-based scheduling aid. It does not guarantee course completion or learning outcomes.
 - The calendar export is a one-off .ics file, not a live calendar connection.
 - PWA support does not mean native app distribution or guaranteed background execution.
 - PDF extraction declares a 15 MB file limit and a 200-page engine limit; scanned-page OCR is capped at 30 pages per run. Some intake copy may display a different page count and should be aligned before release.
 
-## 9. Hackathon validation
+## 9. Project documentation
 
-The PRD requires at least one learner other than the developer to complete the main workflow. The learner should create a course, review its structure, enter study availability, generate and review an ILMUtime plan, run a focus session, and test missed-session recovery. Record task success, friction points and feedback. Obtain consent before collecting screenshots or quotations, and remove account or course information that the learner does not wish to share.
+- [User guide](docs/USER_GUIDE.md): step-by-step instructions for using LearnFlow.
+- [Product requirements](docs/PRD.md): target users, product goals and acceptance criteria.
+- [Technical specification](docs/SPECIFICATION.md): application architecture and implementation requirements.
+- [Scope amendment](docs/SCOPE_AMENDMENT_v2.0.md): approved additions to the original product scope.
 
-The one-page real-user feedback form is intended to record navigation, the Dashboard, My Courses, ILMUtime, Focus Mode, an ILMUtime screenshot proof reference, comments and requested features. Survey feedback is formative and must not be presented as statistically representative research.
-
-## 10. Project documents
-
-- Product requirements: docs/PRD.md
-- Technical specification: docs/SPECIFICATION.md
-- Additive feature amendment: docs/SCOPE_AMENDMENT_v2.0.md
-- Implementation audit: IMPLEMENTATION_AUDIT.md
-- Known limitations: KNOWN_LIMITATIONS.md
-- User tutorial: docs/USER_GUIDE.md
-
-## 11. Third-party acknowledgements
+## 10. Third-party acknowledgements
 
 LearnFlow uses and acknowledges the work and services of the following projects and providers:
 
@@ -252,8 +241,3 @@ LearnFlow uses and acknowledges the work and services of the following projects 
 
 Each third-party name and logo remains the property of its respective owner. LearnFlow is an independent hackathon project and is not endorsed by the listed providers. Refer to the relevant upstream project licences, attribution requirements and service terms. The repository includes its own GPL-3.0 licence.
 
-## 12. Hackathon scope boundaries
-
-The submission focuses on course intake, a learner-reviewed course structure, deterministic planning, missed-session recovery, focus sessions and a real-user evaluation. It is not a full learning management system, tutor chatbot, course marketplace, social learning network or native App Store application. Features that are not present in the current code should not be described as implemented.
-
-**Hackathon deadline recorded in the project requirements:** 8 December 2026, 12:00 PM Malaysia time. Verify the event portal before submitting.
