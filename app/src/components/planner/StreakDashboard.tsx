@@ -1,5 +1,5 @@
 /**
- * StreakDashboard — ILMUtime streaks UI (Phase 5A §7.3/7.4).
+ * StreakDashboard — Study Plan streaks UI (Phase 5A §7.3/7.4).
  * First-use setup wizard (goal / study days / review-confirm), then a
  * dashboard: current & best streak, today's progress, weekly calendar,
  * milestones, per-day session inspection. Uses genuine focusSessions data.
@@ -106,7 +106,7 @@ export function StreakDashboard({ timezone }: { timezone: string }) {
   if (wizardStep !== null && wizardStep < 3) {
     return (
       <div className="card streak-setup" aria-label="Streak setup">
-        <h2>ILMUtime Streaks — setup</h2>
+        <h2>Study Plan Streaks — setup</h2>
         {wizardStep === 0 && (
           <>
             <h3>Step 1: Daily study goal</h3>
@@ -210,9 +210,9 @@ export function StreakDashboard({ timezone }: { timezone: string }) {
   const pendingOutbox = sessions.filter((s) => (s as StreakSessionInput & { syncState?: string }).syncState === 'local_pending');
 
   return (
-    <div className="card streak-dashboard" aria-label="ILMUtime streaks">
+    <div className="card streak-dashboard" aria-label="Study Plan streaks">
       <div className="streak-header">
-        <h2>ILMUtime Streaks</h2>
+        <h2>Study Plan Streaks</h2>
         <button type="button" className="link" onClick={() => { setDraftSettings(settings); setWizardStep(0); }}>
           Edit goal & days
         </button>

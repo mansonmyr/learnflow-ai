@@ -1,4 +1,4 @@
-/* LearnFlow AI service worker — conservative app-shell caching.
+/* MINUORA service worker — conservative app-shell caching.
  *
  * Caches ONLY: the app shell (index.html) and immutable static assets
  * (/assets/*, /tesseract/*, icons, manifest). Never caches: authenticated
@@ -12,7 +12,7 @@
  * old caches are deleted.
  */
 
-const CACHE_VERSION = 'learnflow-v1';
+const CACHE_VERSION = 'minuora-v1';
 const SHELL_URL = '/';
 
 self.addEventListener('install', (event) => {

@@ -87,11 +87,11 @@ describe('buildEvent / buildIcsCalendar', () => {
     expect(cal).toContain('PRODID:');
     expect(cal).toContain('CALSCALE:GREGORIAN\r\n');
     expect(cal).toContain('BEGIN:VEVENT\r\n');
-    expect(cal).toMatch(/UID:learnflow-blk-1@learnflow\.local/);
+    expect(cal).toMatch(/UID:minuora-blk-1@minuora.local/);
     expect(cal).toContain('DTSTAMP:');
     expect(cal).toContain('DTSTART:20261203T110000Z\r\n');
     expect(cal).toContain('DTEND:20261203T120000Z\r\n');
-    expect(cal).toContain('SUMMARY:LearnFlow | Intro to Python | Lesson 1: Hello world');
+    expect(cal).toContain('SUMMARY:MINUORA | Intro to Python | Lesson 1: Hello world');
     expect(cal).toContain('DESCRIPTION:Course: Intro to Python\\nLesson: Lesson 1: Hello world');
     expect(cal).toContain('END:VEVENT\r\n');
     expect(cal).toContain('END:VCALENDAR\r\n');
@@ -110,7 +110,7 @@ describe('buildEvent / buildIcsCalendar', () => {
     expect(uidOf(buildIcsCalendar([ev({ id: 'blk-2' })]))).not.toBe(uidOf(a));
   });
 
-  it('summarises as LearnFlow | Course | Lesson and includes actual minutes when present', () => {
+  it('summarises as MINUORA | Course | Lesson and includes actual minutes when present', () => {
     const lines = buildEvent(ev({ actualMinutes: 42, status: 'completed' }));
     const desc = lines.find((l) => l.startsWith('DESCRIPTION:'))!;
     expect(desc).toContain('Actual focus: 42 minutes');
@@ -157,7 +157,7 @@ describe('filterBlocksForExport', () => {
 
 describe('file helpers', () => {
   it('produces the required filename pattern and MIME type', () => {
-    expect(icsFilename('2026-12-02')).toBe('LearnFlow-Timetable-2026-12-02.ics');
+    expect(icsFilename('2026-12-02')).toBe('MINUORA-Timetable-2026-12-02.ics');
     expect(ICS_MIME_TYPE).toBe('text/calendar;charset=utf-8');
   });
 });

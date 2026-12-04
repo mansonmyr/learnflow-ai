@@ -57,11 +57,11 @@ export type PermissionStatus =
 export type ProviderPermissions = {
   /** Was the retrieval performed via a documented, authorised API? */
   officialApiAuthorisation: PermissionStatus;
-  /** May retrieved metadata be stored in LearnFlow (Firestore)? */
+  /** May retrieved metadata be stored in MINUORA (Firestore)? */
   metadataStorage: PermissionStatus;
   /** May stored/retrieved content be sent to Gemini for structuring? */
   aiProcessing: PermissionStatus;
-  /** May LearnFlow (a distributable app) redistribute this metadata? */
+  /** May MINUORA (a distributable app) redistribute this metadata? */
   distribution: PermissionStatus;
 };
 
@@ -437,7 +437,7 @@ const MICROSOFT_LEARN_ADAPTER: CourseProviderAdapter = {
  *  - Public application distribution: UNCONFIRMED.
  * Coursera ToS (effective 1 Jan 2026) prohibits scraping/text-mining without
  * prior written consent. Because the endpoints are open catalogue interfaces
- * rather than scraped HTML, LearnFlow retrieves catalogue metadata, keeps
+ * rather than scraped HTML, MINUORA retrieves catalogue metadata, keeps
  * attribution, and gates ALL downstream AI processing until the Developer
  * Program Agreement is accepted. The course remains fully importable
  * (recognise, retrieve, review, edit, save) in the meantime.

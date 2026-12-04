@@ -100,7 +100,7 @@ export function CourseLinkIntake() {
     } catch {
       setError({
         title: 'Retrieval failed',
-        message: 'LearnFlow could not read that page right now. You can save the link and enter the details manually.',
+        message: 'MINUORA could not read that page right now. You can save the link and enter the details manually.',
       });
     } finally {
       setBusy(false);
@@ -148,7 +148,7 @@ export function CourseLinkIntake() {
     <div className="card solid-surface">
       <h2>Course Link</h2>
       <p className="muted">
-        Paste a course URL and LearnFlow retrieves the page through its
+        Paste a course URL and MINUORA retrieves the page through its
         authorised reader — title, description and any visible syllabus are
         extracted for your review. Sites that block automated reading are
         reported honestly; you can always save the link and enter details

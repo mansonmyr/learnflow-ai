@@ -1490,7 +1490,7 @@ function UrlImportStage({
   return (
     <div className="source-panel">
       <p className="muted">
-        LearnFlow reads publicly accessible course pages to extract the title,
+        MINUORA reads publicly accessible course pages to extract the title,
         description and any visible syllabus outline. Sites that block
         automated reading (login walls, bot protection) are reported honestly
         — you can always paste the information instead.
@@ -1617,7 +1617,7 @@ function ReaderResultPanel({
         )}
         {!metadata.metadataStoragePermitted && (
           <p className="form-notice" role="note">
-            Storing this provider's retrieved metadata in LearnFlow is not yet
+            Storing this provider's retrieved metadata in MINUORA is not yet
             confirmed as permitted. The course link is saved and you can enter
             the details yourself — the retrieved preview is shown for
             reference only and is not stored.
@@ -1866,7 +1866,7 @@ function DetailsStage({
       {draft.sourceUrl && (
         <p className="muted source-ref">
           Course reference: <a href={draft.sourceUrl} target="_blank" rel="noreferrer noopener">{draft.sourceUrl}</a>
-          <br />Saved as a reference only — LearnFlow did not retrieve this page.
+          <br />Saved as a reference only — MINUORA did not retrieve this page.
         </p>
       )}
       {draft.sourceDocumentName && (

@@ -24,7 +24,7 @@ const MIT_MATERIALS = `${MIT_HOME}pages/material-by-lecture/`;
 describe.skipIf(!LIVE_HTML)('MIT OCW regression — deterministic parser on live HTML (not Firecrawl)', { timeout: 60_000 }, () => {
   it('calendar table parses into ≥15 weeks and ≥26 lecture entries', async () => {
     const { extractStructureFromMarkdown } = await import('../../netlify/functions-src/syllabusDiscovery');
-    const res = await fetch(MIT_CALENDAR, { headers: { 'User-Agent': 'LearnFlowAI/1.0 (course page reader)' } });
+    const res = await fetch(MIT_CALENDAR, { headers: { 'User-Agent': 'MINUORA/1.0 (course page reader)' } });
     console.log('MIT Calendar HTTP:', res.status);
     expect(res.status).toBe(200);
     const html = await res.text();
@@ -41,7 +41,7 @@ describe.skipIf(!LIVE_HTML)('MIT OCW regression — deterministic parser on live
 
   it('materials-by-lecture contributes lecture entries with source order preserved', async () => {
     const { extractStructureFromMarkdown } = await import('../../netlify/functions-src/syllabusDiscovery');
-    const res = await fetch(MIT_MATERIALS, { headers: { 'User-Agent': 'LearnFlowAI/1.0 (course page reader)' } });
+    const res = await fetch(MIT_MATERIALS, { headers: { 'User-Agent': 'MINUORA/1.0 (course page reader)' } });
     console.log('MIT Materials HTTP:', res.status);
     expect(res.status).toBe(200);
     const html = await res.text();

@@ -6,7 +6,7 @@
  * SUMMARY.md, _toctree.yml (data-only), Markdown/MDX lesson files, and
  * Jupyter notebooks (Markdown cells & headings only — never executes code).
  *
- * Produces a standard LearnFlow CourseDraft (sourceType: 'github') with
+ * Produces a standard MINUORA CourseDraft (sourceType: 'github') with
  * branch, commit SHA, licence, attribution, source links, and explicit
  * missing-duration markers.
  */

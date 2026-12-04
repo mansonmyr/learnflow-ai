@@ -3,7 +3,7 @@
  * soundscape playback (Phase 5D).
  *
  * Mounted once inside the authenticated shell, OUTSIDE the router outlet,
- * so navigating between pages (My Courses, ILMUtime, …) never unmounts the
+ * so navigating between pages (My Courses, Study Plan, …) never unmounts the
  * timer watcher or tears down the background audio. Only the explicit
  * play/pause button and the auto-stop countdown may stop the BGM.
  *

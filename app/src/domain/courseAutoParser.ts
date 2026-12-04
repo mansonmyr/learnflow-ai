@@ -213,7 +213,7 @@ export function parseOutlineText(
     const hasKeyword = LESSON_KEYWORD.test(line);
     // A "Label: value" metadata line (Provider/Instructor/Course/Level/…) is
     // never a lesson, even when the value contains a keyword word like "Lab"
-    // (Phase 5E.1: 'Provider: LearnFlow Test Lab' became a stray lesson).
+    // (Phase 5E.1: 'Provider: MINUORA Test Lab' became a stray lesson).
     const isMetadataLabel = /^[A-Z][A-Za-z ]{2,30}:\s+\S/.test(line) && !LESSON_KEYWORD.test(line.split(':')[0]);
     if ((isBullet || (hasKeyword && !isMetadataLabel)) && !isNoise(line) && line.length <= 160) {
       const lessonTitle = line

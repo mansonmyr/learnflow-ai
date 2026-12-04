@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#1e293b"/>
-  <path d="M14 18h36v6H14zM14 30h24v6H14zM14 42h30v6H14z" fill="#7dd3fc"/>
-  <circle cx="50" cy="45" r="10" fill="none" stroke="#fbbf24" stroke-width="5"/>
-  <path d="M50 40v5l4 3" stroke="#fbbf24" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <!-- MINUORA "Reclaimed Slot" mark, rebuilt from the brand board -->
+  <rect width="64" height="64" rx="14" fill="#F7F3EB"/>
+  <path d="M12 8 h12 a20 20 0 0 1 0 40 h-12 a4 4 0 0 1 -4 -4 v-32 a4 4 0 0 1 4 -4 z" fill="#2F323A"/>
+  <rect x="38" y="8" width="16" height="19" rx="4" fill="#98AA9D"/>
+  <rect x="38" y="37" width="16" height="19" rx="4" fill="#98AA9D"/>
+  <path d="M29 26 l10 6 -10 6 z" fill="#EE6443"/>
 </svg>

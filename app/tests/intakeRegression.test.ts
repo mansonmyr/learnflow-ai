@@ -161,7 +161,7 @@ describe('§11.4 stale async responses', () => {
 
 describe('§10 quota resilience: deterministic structure survives AI failure', () => {
   const AUTHORED = `Course: Test Baker Course
-Provider: LearnFlow Test Lab
+Provider: MINUORA Test Lab
 
 Module 1: Baking Fundamentals
 Lesson 1.1: Ingredients and ratios (30 minutes)

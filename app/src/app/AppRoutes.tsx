@@ -19,7 +19,7 @@ export function AppRoutes() {
   if (loading) {
     return (
       <div className="app-loading" role="status" aria-live="polite">
-        <p>Loading LearnFlow…</p>
+        <p>Loading MINUORA…</p>
       </div>
     );
   }

@@ -34,7 +34,7 @@ describe.skipIf(!LIVE_HTML)('MIT gold-standard reconciliation (§8)', { timeout:
     const { extractStructureFromMarkdown, LECTURE_LOGISTICS_PATTERN } = await import(
       '../../netlify/functions-src/syllabusDiscovery'
     );
-    const res = await fetch(MIT_CALENDAR, { headers: { 'User-Agent': 'LearnFlowAI/1.0 (course page reader)' } });
+    const res = await fetch(MIT_CALENDAR, { headers: { 'User-Agent': 'MINUORA/1.0 (course page reader)' } });
     expect(res.status).toBe(200);
     const html = await res.text();
     const result = extractStructureFromMarkdown('', html);

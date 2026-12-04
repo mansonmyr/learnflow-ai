@@ -1,6 +1,6 @@
 {
-  "name": "LearnFlow AI — ILMUtime Study Planner",
-  "short_name": "LearnFlow",
+  "name": "MINUORA — Study Plan",
+  "short_name": "MINUORA",
   "description": "Turn any course into a study plan you can actually keep: course import, deterministic scheduling, focus sessions and streaks.",
   "start_url": "/",
   "scope": "/",

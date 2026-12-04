@@ -15,7 +15,7 @@ function readPublic(name: string): string {
 describe('web app manifest', () => {
   it('is valid JSON with required installability fields', () => {
     const manifest = JSON.parse(readPublic('manifest.webmanifest'));
-    expect(manifest.name).toContain('LearnFlow');
+    expect(manifest.name).toContain('MINUORA');
     expect(manifest.start_url).toBe('/');
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.length).toBeGreaterThanOrEqual(2);

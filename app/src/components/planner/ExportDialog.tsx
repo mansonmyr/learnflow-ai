@@ -86,7 +86,7 @@ export function ExportDialog({
     () =>
       finalBlocks.map((b) => ({
         id: b.id,
-        courseTitle: b.courseTitle ?? 'LearnFlow course',
+        courseTitle: b.courseTitle ?? 'MINUORA course',
         taskTitle: b.title,
         startAtUtc: b.startAt,
         endAtUtc: b.endAt,

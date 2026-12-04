@@ -115,7 +115,7 @@ export default function CourseIntakePage() {
     <section className="page">
       <header className="page-header">
         <h1>Add a course</h1>
-        <p>Choose how you'd like to bring the course information into LearnFlow.</p>
+        <p>Choose how you'd like to bring the course information into MINUORA.</p>
       </header>
 
       {method === 'choose' && (
