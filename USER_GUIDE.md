@@ -127,7 +127,7 @@ AI structuring is optional and depends on Firebase AI Logic availability, quota 
 1. Open **My Courses**.
 2. Select a course to view its modules, tasks and progress.
 3. Use **Edit course** to update its title, metadata, modules, tasks or estimates.
-4. Use **Plan in Study Planner** to open ILMUtime.
+4. Use **Plan in Study Planner** to open your Study Plan.
 5. Use the delete action only when you are sure. Confirming deletion removes the course and its linked modules, tasks, study blocks and focus records according to the repository's deletion workflow.
 
 A source URL may be retained as a reference even when MINUORA did not retrieve the page.
@@ -149,11 +149,11 @@ Before generating a useful plan, enter your study preferences.
 
 Use actual available times. If you leave availability empty, the planner may have no valid time window in which to place work.
 
-## 7. Generate a plan in ILMUtime
+## 7. Generate a plan in Study Planner
 
 ### Prepare the workload
 
-Open **ILMUtime** from the navigation.
+Open **Study Planner** from the navigation.
 
 - Check that each course has the tasks you intend to study.
 - Add missing task-duration estimates. Tasks with unknown duration remain unscheduled.
