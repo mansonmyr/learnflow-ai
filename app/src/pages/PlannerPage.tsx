@@ -443,13 +443,20 @@ export default function PlannerPage() {
           <h1>Study Plan</h1>
           <p className="studyplan-tagline">Make room for learning.</p>
           <p className="muted">
-            Deterministic weekly &amp; daily schedule ({prefs.timezone} · {remainingStudyMinutes} min remaining).
+            {remainingStudyMinutes > 0 ? (
+              <>
+                Set up your availability schedule in Settings to plan your week —
+                currently {remainingStudyMinutes} min available ({prefs.timezone}).
+              </>
+            ) : (
+              <>
+                No availability yet. Set up your weekly availability schedule in Settings
+                so the planner has time windows to place your study sessions.
+              </>
+            )}
           </p>
         </div>
         <div className="wizard-inline-actions">
-          <Link to="/settings" className="btn btn-secondary">
-            Availability &amp; Settings
-          </Link>
           <button type="button" className="btn btn-secondary" onClick={() => setExportOpen(true)}>
             Export Calendar
           </button>
