@@ -30,7 +30,7 @@
 | Security rules | Default-deny rules deployed to production (redeployed during verification to confirm parity with repo). Emulator rule tests: 6/6 pass. |
 | App Check (development) | Debug token created via `firebase appcheck:debugtokens:create`, registered against the web app, stored in git-ignored `.env`. Sign-in + Firestore verified working with the token active. Production reCAPTCHA Enterprise provider remains separate (site key still pending — no production domain yet). |
 | Automated tests | 10/10 pass (emulator rules + env + auth error mapping). `tsc -b` clean. Production build succeeds. |
-| Probe account cleanup | Earlier probe account and one later stray probe user both deleted via self-deletion API; deletion confirmed by failed re-authentication. One temporary verification user (`phase1-tester-learnflow@test.example`) remains for continued testing (no data attached; will be removed before hackathon submission). |
+| Probe account cleanup | Earlier probe account and one later stray probe user both deleted via self-deletion API; deletion confirmed by failed re-authentication. One temporary verification user (`phase1-tester-minuora@test.example`) remains for continued testing (no data attached; will be removed before hackathon submission). |
 
 **Phase 1 / Stage 2 status: COMPLETE (gate passed).**
 
@@ -59,7 +59,7 @@ None. A clean scaffold will be created with the smallest dependency set:
 ## 3. Firebase project and web app configuration
 
 - Project ID: `learnflow-994e7` (confirmed by product owner; API probe authenticated against this project).
-- Web app: `LearnFlow Web`, appId `1:373746318346:web:be8eaee30070086bd833f3`, SDK line 13.4.0.
+- Web app: `MINUORA Web`, appId `1:373746318346:web:be8eaee30070086bd833f3`, SDK line 13.4.0.
 - Billing plan: **Spark — reported by product owner, not independently verified** (console-only information). Assumed no-cost constraints apply: no Cloud Functions, no Cloud Storage usage.
 - Web config values supplied by the product owner and stored in a git-ignored `.env`; `.env.example` carries key names only.
 
@@ -79,7 +79,7 @@ None. A clean scaffold will be created with the smallest dependency set:
 
 ## 6. App Check configuration
 
-- Firebase AI Logic is enabled for the project, with the `LearnFlow Web` app **registered under the "Fraud Defense" attestation provider** (formerly reCAPTCHA Enterprise) — confirmed via product owner screenshot.
+- Firebase AI Logic is enabled for the project, with the `MINUORA Web` app **registered under the "Fraud Defense" attestation provider** (formerly reCAPTCHA Enterprise) — confirmed via product owner screenshot.
 - **Development: verified.** A debug token was created with `firebase appcheck:debugtokens:create` and registered against the web app; it is stored in the git-ignored `.env` as `VITE_APPCHECK_DEBUG_TOKEN` and injected as the `FIREBASE_APPCHECK_DEBUG_TOKEN` global before `initializeAppCheck`. Auth and Firestore were exercised with the token active. Note: SDK v13 removed the exported `DebugProvider` class — the global is the current mechanism.
 - Production provider site key: **pending** — required once a production domain exists; obtained from the console (App Check → web app → SDK instructions) and set via `VITE_APPCHECK_SITE_KEY`, which switches the provider to reCAPTCHA Enterprise automatically. Dev and production providers are strictly separated by environment.
 - AI functionality is **not claimed as operational** — no model request has been made yet; that verification belongs to Phase 2 with real App Check.
