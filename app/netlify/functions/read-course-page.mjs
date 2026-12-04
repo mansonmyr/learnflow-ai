@@ -42150,7 +42150,7 @@ async function ghRequest(path, accept, fetchFn) {
   const response = await fetchFn(`https://api.github.com${path}`, {
     headers: {
       Accept: accept,
-      "User-Agent": "LearnFlowCourseReader/1.0"
+      "User-Agent": "MINUORACourseReader/1.0"
     },
     signal: AbortSignal.timeout(1e4)
   });
@@ -42492,9 +42492,9 @@ var GITHUB_ADAPTER = {
     publicPageReader: "page_reader_requires_review"
   },
   apiDocsUrl: "https://docs.github.com/rest",
-  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. LearnFlow reads the README and repo listing only \u2014 bounded, no recursive crawl.",
+  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. MINUORA reads the README and repo listing only \u2014 bounded, no recursive crawl.",
   availableFields: ["name", "description", "default branch", "license", "README headings", "README list items"],
-  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). LearnFlow stores only the extracted outline and the repo URL.",
+  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). MINUORA stores only the extracted outline and the repo URL.",
   fetchViaApi: (url, courseId) => {
     const [owner, repo] = courseId.split("/");
     if (!owner || !repo) return Promise.reject(new Error("GITHUB_NOT_FOUND"));

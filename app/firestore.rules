@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// LearnFlow AI Firestore Security Rules — default deny.
+// MINUORA Firestore Security Rules — default deny.
 //
 // All private data lives under users/{uid}. Every rule requires the
 // requesting authenticated user to own the document path. There is no
