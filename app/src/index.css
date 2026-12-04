@@ -389,7 +389,7 @@ a { color: var(--link); }
 }
 
 .card-muted {
-  background: rgba(240, 243, 248, 0.55);
+  background: rgba(236, 233, 223, 0.6);
   box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.7);
 }
 
@@ -408,7 +408,7 @@ html[data-theme="light"] .card {
   background: rgba(255, 255, 255, 0.5);
   border-color: rgba(255, 255, 255, 0.7);
 }
-html[data-theme="light"] .card-muted { background: rgba(240, 243, 248, 0.55); }
+html[data-theme="light"] .card-muted { background: rgba(236, 233, 223, 0.6); }
 
 .state {
   background: rgba(255, 255, 255, 0.55);
@@ -1733,8 +1733,20 @@ html[data-theme="light"] .btn-secondary {
 
 .focus-progress-fill {
   height: 100%;
-  background: var(--primary);
+  background: var(--accent);
   transition: width 0.3s linear;
+}
+
+/* ---------- Focus Mode: dark charcoal presentation ----------
+   Active only under the app's explicit dark theme (data-theme=dark);
+   the light default stays untouched. Charcoal surfaces with restrained
+   persimmon accents per the MINUORA brand rules. */
+html[data-theme="dark"] .focus-page .card {
+  background: rgba(37, 42, 57, 0.88);
+}
+
+html[data-theme="dark"] .focus-page .focus-presets {
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .focus-controls { justify-content: center; margin: 1rem 0; }

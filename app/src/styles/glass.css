@@ -35,34 +35,34 @@
   /* --- Glass tuning --- */
   --glass-blur: 26px;
   --glass-blur-strong: 36px;
-  --glass-saturation: 160%;
+  --glass-saturation: 140%;
 
   /* Outer glass tint: translucent pearl white */
-  --glass-tint: rgba(255, 255, 255, 0.38);
+  --glass-tint: rgba(255, 255, 255, 0.42);
   /* Inner surface tint: distinct second layer */
-  --glass-tint-inner: rgba(224, 231, 246, 0.68);
+  --glass-tint-inner: rgba(255, 250, 240, 0.72);
 
   /* Visible translucent borders */
   --glass-border: rgba(255, 255, 255, 0.85);
-  --glass-border-outer: rgba(128, 145, 175, 0.5);
+  --glass-border-outer: rgba(37, 42, 57, 0.22);
   --glass-border-inner-hi: rgba(255, 255, 255, 0.95);
 
   /* Soft diffused shadow with enough depth to separate layers */
   --glass-shadow:
-    0 2px 6px rgba(70, 84, 110, 0.07),
-    0 14px 44px rgba(70, 84, 110, 0.13);
+    0 2px 6px rgba(37, 42, 57, 0.07),
+    0 14px 44px rgba(37, 42, 57, 0.12);
   --glass-shadow-float:
-    0 6px 12px rgba(70, 84, 110, 0.09),
-    0 24px 68px rgba(70, 84, 110, 0.18);
+    0 6px 12px rgba(37, 42, 57, 0.09),
+    0 24px 68px rgba(37, 42, 57, 0.16);
 
   /* Refraction-like top highlight with a subtle iridescent shimmer:
      pearl-white leading edge over faint ice-blue then lavender sheen */
   --glass-highlight: linear-gradient(
     168deg,
     rgba(255, 255, 255, 0.72) 0%,
-    rgba(224, 236, 255, 0.18) 22%,
+    rgba(255, 214, 197, 0.16) 22%,
     rgba(255, 255, 255, 0.1) 34%,
-    rgba(236, 228, 255, 0.1) 46%,
+    rgba(220, 232, 223, 0.14) 46%,
     rgba(255, 255, 255, 0) 60%
   );
   /* Bottom reflection */
@@ -208,7 +208,7 @@
     box-shadow:
       inset 0 1px 2px rgba(255, 255, 255, 1),
       0 0 0 1px rgba(132, 150, 180, 0.48),
-      0 4px 12px rgba(70, 84, 110, 0.13);
+      0 4px 12px rgba(37, 42, 57, 0.12);
   }
 
   .glass-controls:active:not(:disabled) {
