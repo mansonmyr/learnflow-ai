@@ -1,6 +1,6 @@
-# LearnFlow AI Documentation Branch
+# MINUORA Documentation Branch
 
-This branch contains supporting product and engineering documents for LearnFlow AI. The primary project introduction and learner tutorial are maintained on the `main` branch.
+This branch contains supporting product and engineering documents for MINUORA. The primary project introduction and learner tutorial are maintained on the `main` branch.
 
 ## Documents available in this branch
 

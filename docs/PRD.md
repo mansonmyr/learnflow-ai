@@ -1,4 +1,4 @@
-# LearnFlow AI
+# MINUORA
 
 ## Product Requirements Document
 
@@ -15,7 +15,7 @@
 
 ## 1. Executive summary
 
-LearnFlow AI is a personal learning workspace for people who take online courses and study independently alongside work or other commitments. It turns authorised course information into an editable course structure and a practical study timetable. It tracks progress, supports focused study sessions and gives learners a controlled way to recover when they miss a planned session.
+MINUORA is a personal learning workspace for people who take online courses and study independently alongside work or other commitments. It turns authorised course information into an editable course structure and a practical study timetable. It tracks progress, supports focused study sessions and gives learners a controlled way to recover when they miss a planned session.
 
 The product's main value is a connected workflow:
 
@@ -31,7 +31,7 @@ Make self-directed online learning easier to organise and sustain by reducing th
 
 ### 2.2 Product proposition
 
-LearnFlow helps a learner understand a course's workload, decide when to study, track completed work and adapt the plan when life interrupts it.
+MINUORA helps a learner understand a course's workload, decide when to study, track completed work and adapt the plan when life interrupts it.
 
 ### 2.3 One-line product description
 
@@ -52,7 +52,7 @@ A self-directed learner often receives course information as a provider page, PD
 
 These tasks are often handled in separate tools. The learner can lose time organising the course before studying, and an unrealistic schedule can become outdated after one missed session.
 
-LearnFlow addresses this problem by connecting course intake, structured workload, study planning, focus sessions and schedule recovery in one personal workspace.
+MINUORA addresses this problem by connecting course intake, structured workload, study planning, focus sessions and schedule recovery in one personal workspace.
 
 This is a product hypothesis. It must be tested with actual online learners. The hackathon test sample is formative and must not be presented as population-level evidence.
 
@@ -176,11 +176,11 @@ The learner can add a course through:
 
 PDF text is extracted locally in the browser. The MVP does not save the original file to Firebase Storage. Scanned-PDF OCR is optional and may be deferred.
 
-The URL importer checks provider policy before any network request. Udemy and Coursera URLs are not fetched. Unknown providers default to manual fallback. A restricted URL can still be saved as a personal reference, with an explanation that LearnFlow did not retrieve the page.
+The URL importer checks provider policy before any network request. Udemy and Coursera URLs are not fetched. Unknown providers default to manual fallback. A restricted URL can still be saved as a personal reference, with an explanation that MINUORA did not retrieve the page.
 
 ### 8.3 AI-assisted course structuring
 
-When the learner chooses **Structure with AI**, LearnFlow sends only the selected, authorised text to the configured AI provider after showing a clear disclosure.
+When the learner chooses **Structure with AI**, MINUORA sends only the selected, authorised text to the configured AI provider after showing a clear disclosure.
 
 AI proposes course title, modules, lessons/tasks, stated durations and stated due dates. It marks missing or uncertain fields. The learner reviews and edits the proposal before saving.
 
@@ -203,9 +203,9 @@ The scheduler must respect all availability and overlap constraints. It must not
 
 ### 8.5 Missed-session recovery
 
-When a scheduled block has ended without being completed, LearnFlow offers the learner an option to mark it missed. The missed block remains visible in history and does not count as completed progress.
+When a scheduled block has ended without being completed, MINUORA offers the learner an option to mark it missed. The missed block remains visible in history and does not count as completed progress.
 
-The learner can request a new plan. LearnFlow uses remaining task time and current availability to produce a draft. Completed and locked blocks remain unchanged. The learner approves the revised plan before it is applied.
+The learner can request a new plan. MINUORA uses remaining task time and current availability to produce a draft. Completed and locked blocks remain unchanged. The learner approves the revised plan before it is applied.
 
 ### 8.6 Progress tracking
 
@@ -245,7 +245,7 @@ After P0 is complete, the learner may create, edit, search and delete personal n
 
 ### 9.1 First-time learner
 
-1. Open LearnFlow and sign in.
+1. Open MINUORA and sign in.
 2. See an empty-state prompt to add a course.
 3. Choose manual entry, pasted text or PDF.
 4. Review the proposed modules/tasks and correct them.
@@ -267,9 +267,9 @@ After P0 is complete, the learner may create, edit, search and delete personal n
 ### 9.3 Learner entering a restricted course URL
 
 1. Paste a provider URL.
-2. LearnFlow checks the domain locally before any network request.
+2. MINUORA checks the domain locally before any network request.
 3. If retrieval is restricted or the domain is not approved, no fetch occurs.
-4. LearnFlow explains the limitation and offers manual or authorised document input.
+4. MINUORA explains the limitation and offers manual or authorised document input.
 5. The URL may be retained as a source reference.
 
 ### 9.4 Learner planning a week

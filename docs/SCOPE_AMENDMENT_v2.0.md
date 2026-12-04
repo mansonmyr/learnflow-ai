@@ -1,5 +1,5 @@
 # Scope Amendment v2.0 — Phase 5A
-**Project:** LearnFlow AI
+**Project:** MINUORA
 **Date:** 2026-12-02
 **Baseline:** PRD.md v1.1 + SPECIFICATION.md v1.5 (unchanged)
 **Supersedes:** nothing — this is an additive amendment
@@ -14,7 +14,7 @@ below rewrites them.
 - Applies to: navigation, planner header, planner wizard, schedule views,
   streak dashboard.
 - Routes, repository, Firebase project and Netlify site names are unchanged.
-- LearnFlow AI remains the product name; ILMUtime is the study-organisation
+- MINUORA remains the product name; ILMUtime is the study-organisation
   experience within it.
 
 ## 2. Firestore pending-write and sync-state behaviour
@@ -58,7 +58,7 @@ below rewrites them.
 - Manual external job-simulation records ("Add a Forage Simulation").
 - Policy: zero automated retrieval of Forage content (no Firecrawl
   search/scrape/crawl/interact, no parsing). The URL is a link reference
-  only; tasks are manually entered; completion is tracked in LearnFlow while
+  only; tasks are manually entered; completion is tracked in MINUORA while
   submission stays on Forage.
 
 ## 7. Focus soundscapes

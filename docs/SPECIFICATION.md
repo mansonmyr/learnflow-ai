@@ -1,4 +1,4 @@
-# LearnFlow AI
+# MINUORA
 
 ## Technical Implementation Specification
 
@@ -17,7 +17,7 @@
 
 ## 0. Document authority and implementation rules
 
-This specification defines the technical behaviour required for the LearnFlow AI hackathon MVP. Read it together with `PRD.md`.
+This specification defines the technical behaviour required for the MINUORA hackathon MVP. Read it together with `PRD.md`.
 
 When requirements appear to conflict, apply this order:
 
@@ -147,15 +147,15 @@ The P0 end-to-end path is:
 
 1. Learner signs in.
 2. Learner creates a course using manual fields, pasted authorised text or a PDF syllabus they have the right to process.
-3. LearnFlow extracts/structures the information. AI may propose modules, tasks and estimates only from the supplied source.
+3. MINUORA extracts/structures the information. AI may propose modules, tasks and estimates only from the supplied source.
 4. Learner reviews and corrects the proposed course information.
 5. Learner confirms the course and enters weekly availability, timezone and study preferences.
-6. LearnFlow creates a draft study plan using deterministic scheduling logic.
+6. MINUORA creates a draft study plan using deterministic scheduling logic.
 7. Learner reviews the plan, sees unscheduled work and confirms it.
 8. Learner starts a focus session from a scheduled study block.
-9. LearnFlow records the session and updates progress only after user-confirmed completion or progress entry.
+9. MINUORA records the session and updates progress only after user-confirmed completion or progress entry.
 10. A scheduled block that was not completed is marked or confirmed as missed.
-11. Learner selects **Replan missed work**. LearnFlow proposes new slots using remaining work and current availability.
+11. Learner selects **Replan missed work**. MINUORA proposes new slots using remaining work and current availability.
 12. Learner reviews and approves the revised plan.
 
 Every step must have a useful empty state, loading state, error state and success state. Never show success before the database write or operation has succeeded.

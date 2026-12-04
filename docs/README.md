@@ -1,6 +1,6 @@
-# LearnFlow AI Documentation
+# MINUORA Documentation
 
-This folder contains the product and technical documents needed to understand, use and maintain LearnFlow AI.
+This folder contains the product and technical documents needed to understand, use and maintain MINUORA.
 
 ## Start here
 
