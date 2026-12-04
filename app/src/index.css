@@ -1,34 +1,44 @@
-/* MINUORA — Pearl White base palette + layout.
+/* MINUORA — Warm ivory base palette + layout ("Make room for learning").
    Glass materials live in styles/glass.css; this file sets colour
-   tokens, typography and the responsive page architecture. */
+   tokens, typography and the responsive page architecture.
+
+   Brand palette (identity board §2):
+   ink charcoal #252A39 · persimmon #FF805C · warm ivory #F7F4EC
+   soft sage #DCE8DF · pearl white #FFFFFF · deep terracotta #B94E32 */
 
 :root {
-  /* Pearl White default (light) */
-  --bg: #f2f3f5;
-  --surface: #fcfdfe;
-  --surface-muted: #eef0f4;
-  --text: #1e2a3a;
-  --text-muted: #5c6b82;
-  --border: rgba(158, 170, 190, 0.35);
-  --primary: #2f6bd8;
-  --primary-hover: #2456b4;
+  /* Warm ivory default (light) */
+  --bg: #f7f4ec;
+  --surface: #ffffff;
+  --surface-muted: #ece9df;
+  --text: #252a39;
+  --text-muted: #5f6675;
+  --border: rgba(37, 42, 57, 0.14);
+  --primary: #252a39;          /* ink charcoal — dominant action colour */
+  --primary-hover: #3a4152;
   --primary-contrast: #ffffff;
+  --accent: #ff805c;           /* persimmon — interaction accent */
+  --accent-hover: #ff9a7c;
+  --accent-contrast: #252a39;  /* dark text on persimmon fills, not white */
+  --link: #b94e32;             /* deep terracotta — text links on light */
+  --sage: #dce8df;             /* soft sage — secondary accents */
+  --sage-strong: #7d9b87;      /* readable sage for icons/fills needing contrast */
   --danger: #b3261e;
   --danger-bg: #fdeceb;
   --success: #1a7f4b;
   --success-bg: #e3f6ec;
   --warning: #92590e;
   --warning-bg: #fdf3dd;
-  --focus-ring: #2f6bd8;
+  --focus-ring: #ff805c;
 
   --radius: 12px;
-  --shadow: 0 1px 3px rgba(70, 84, 110, 0.06), 0 4px 14px rgba(70, 84, 110, 0.06);
+  --shadow: 0 1px 3px rgba(37, 42, 57, 0.06), 0 4px 14px rgba(37, 42, 57, 0.06);
   --min-touch: 44px;
 
   /* Responsive workspace */
   --workspace-max: clamp(900px, 88vw, 1280px);
 
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: clamp(15px, 0.6vw + 13.5px, 16.5px);
   line-height: 1.5;
   color: var(--text);
@@ -37,24 +47,35 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* Editorial display headings — Fraunces, selectively (identity board §3). */
+h1, .display-font {
+  font-family: 'Fraunces', 'Inter', Georgia, serif;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12141a;
-    --surface: #1c222e;
-    --surface-muted: #242b39;
-    --text: #e6eaf2;
-    --text-muted: #9aa7bd;
+    --bg: #16181f;
+    --surface: #20242e;
+    --surface-muted: #2a2f3c;
+    --text: #ece9df;
+    --text-muted: #a0a5b3;
     --border: rgba(255, 255, 255, 0.12);
-    --primary: #6ea1f5;
-    --primary-hover: #8bb3f8;
-    --primary-contrast: #0d1322;
+    --primary: #ece9df;
+    --primary-hover: #ffffff;
+    --primary-contrast: #252a39;
+    --accent: #ff805c;
+    --accent-hover: #ff9a7c;
+    --accent-contrast: #16181f;
+    --link: #ff9a7c;
+    --sage: #31413a;
+    --sage-strong: #9db8a6;
     --danger: #f19b95;
     --danger-bg: #3a1a18;
     --success: #85d9a8;
     --success-bg: #16351f;
     --warning: #ecc06a;
     --warning-bg: #382708;
-    --focus-ring: #93c5fd;
+    --focus-ring: #ff805c;
     color-scheme: dark;
   }
 }
@@ -79,7 +100,7 @@ h3 { font-size: 1.05rem; }
 
 p { margin: 0 0 0.75rem; }
 
-a { color: var(--primary); }
+a { color: var(--link); }
 
 :focus-visible {
   outline: 3px solid var(--focus-ring);
@@ -110,14 +131,24 @@ a { color: var(--primary); }
   cursor: not-allowed;
 }
 
+/* Primary action: ink charcoal fill, white text (brand rule §2). */
 .btn-primary {
   background: var(--primary);
   color: var(--primary-contrast);
 }
 .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
 
+/* Especially-important actions: persimmon fill with dark charcoal text
+   (never white) — used sparingly per the identity board. */
+.btn-accent {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.btn-accent:hover:not(:disabled) { background: var(--accent-hover); }
+
+/* Secondary action: soft sage surface. */
 .btn-secondary {
-  background: var(--surface);
+  background: var(--sage);
   color: var(--text);
   border-color: var(--border);
 }
@@ -141,7 +172,7 @@ a { color: var(--primary); }
   background: none;
   border: none;
   padding: 0;
-  color: var(--primary);
+  color: var(--link);
   font: inherit;
   cursor: pointer;
   text-decoration: underline;
@@ -1118,41 +1149,54 @@ html[data-theme="light"] .card-muted { background: rgba(240, 243, 248, 0.55); }
 /* ---------- Manual theme overrides ---------- */
 
 html[data-theme="light"] {
-  --bg: #f2f3f5;
-  --surface: #fcfdfe;
-  --surface-muted: #eef0f4;
-  --text: #1e2a3a;
-  --text-muted: #5c6b82;
-  --border: rgba(158, 170, 190, 0.35);
-  --primary: #2f6bd8;
-  --primary-hover: #2456b4;
+  --bg: #f7f4ec;
+  --surface: #ffffff;
+  --surface-muted: #ece9df;
+  --text: #252a39;
+  --text-muted: #5f6675;
+  --border: rgba(37, 42, 57, 0.14);
+  --primary: #252a39;
+  --primary-hover: #3a4152;
   --primary-contrast: #ffffff;
+  --accent: #ff805c;
+  --accent-hover: #ff9a7c;
+  --accent-contrast: #252a39;
+  --link: #b94e32;
+  --sage: #dce8df;
+  --sage-strong: #7d9b87;
   --danger: #b3261e;
   --danger-bg: #fdeceb;
   --success: #1a7f4b;
   --success-bg: #e3f6ec;
   --warning: #92590e;
   --warning-bg: #fdf3dd;
-  --focus-ring: #2f6bd8;
+  --focus-ring: #ff805c;
 }
 
 html[data-theme="dark"] {
-  --bg: #12141a;
-  --surface: #1c222e;
-  --surface-muted: #242b39;
-  --text: #e6eaf2;
-  --text-muted: #9aa7bd;
+  --bg: #16181f;
+  --surface: #20242e;
+  --surface-muted: #2a2f3c;
+  --text: #ece9df;
+  --text-muted: #a0a5b3;
   --border: rgba(255, 255, 255, 0.12);
-  --primary: #6ea1f5;
-  --primary-hover: #8bb3f8;
-  --primary-contrast: #0d1322;
+  --primary: #ece9df;
+  --primary-hover: #ffffff;
+  --primary-contrast: #252a39;
+  --accent: #ff805c;
+  --accent-hover: #ff9a7c;
+  --accent-contrast: #16181f;
+  --link: #ff9a7c;
+  --sage: #31413a;
+  --sage-strong: #9db8a6;
   --danger: #f19b95;
   --danger-bg: #3a1a18;
   --success: #85d9a8;
   --success-bg: #16351f;
   --warning: #ecc06a;
   --warning-bg: #382708;
-  --focus-ring: #93c5fd;
+  --warning-bg: #382708;
+  --focus-ring: #ff805c;
 }
 
 /* Force glass materials to their light appearance under data-theme=light,

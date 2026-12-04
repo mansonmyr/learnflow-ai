@@ -16,6 +16,8 @@
     "copy-tesseract-assets": "node scripts/copy-tesseract-assets.mjs"
   },
   "dependencies": {
+    "@fontsource/fraunces": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
     "firebase": "^13.4.0",
     "firebase-admin": "^12.7.0",
     "pdfjs-dist": "^6.5.438",
