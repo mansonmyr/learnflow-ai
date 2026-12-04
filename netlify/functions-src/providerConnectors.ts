@@ -60,11 +60,11 @@ export type PermissionStatus =
 export type ProviderPermissions = {
   /** Was the retrieval performed via a documented, authorised API? */
   officialApiAuthorisation: PermissionStatus;
-  /** May retrieved metadata be stored in LearnFlow (Firestore)? */
+  /** May retrieved metadata be stored in MINUORA (Firestore)? */
   metadataStorage: PermissionStatus;
   /** May stored/retrieved content be sent to Gemini for structuring? */
   aiProcessing: PermissionStatus;
-  /** May LearnFlow (a distributable app) redistribute this metadata? */
+  /** May MINUORA (a distributable app) redistribute this metadata? */
   distribution: PermissionStatus;
 };
 
@@ -440,7 +440,7 @@ const MICROSOFT_LEARN_ADAPTER: CourseProviderAdapter = {
  *  - Public application distribution: UNCONFIRMED.
  * Coursera ToS (effective 1 Jan 2026) prohibits scraping/text-mining without
  * prior written consent. Because the endpoints are open catalogue interfaces
- * rather than scraped HTML, LearnFlow retrieves catalogue metadata, keeps
+ * rather than scraped HTML, MINUORA retrieves catalogue metadata, keeps
  * attribution, and gates ALL downstream AI processing until the Developer
  * Program Agreement is accepted. The course remains fully importable
  * (recognise, retrieve, review, edit, save) in the meantime.
@@ -592,10 +592,10 @@ const GITHUB_ADAPTER: CourseProviderAdapter = {
   },
   apiDocsUrl: 'https://docs.github.com/rest',
   apiRequirements:
-    "GitHub's public REST API serves public repository metadata and content without authentication. LearnFlow reads the README and repo listing only — bounded, no recursive crawl.",
+    "GitHub's public REST API serves public repository metadata and content without authentication. MINUORA reads the README and repo listing only — bounded, no recursive crawl.",
   availableFields: ['name', 'description', 'default branch', 'license', 'README headings', 'README list items'],
   dataUseRestrictions:
-    'Public repository content via the official API. Private repos require auth (not supported). LearnFlow stores only the extracted outline and the repo URL.',
+    'Public repository content via the official API. Private repos require auth (not supported). MINUORA stores only the extracted outline and the repo URL.',
   fetchViaApi: (url: URL, courseId: string) => {
     const [owner, repo] = courseId.split('/');
     if (!owner || !repo) return Promise.reject(new Error('GITHUB_NOT_FOUND'));

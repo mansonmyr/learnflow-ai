@@ -142,7 +142,7 @@ async function ghRequest(path: string, accept: string, fetchFn: typeof fetch): P
   const response = await fetchFn(`https://api.github.com${path}`, {
     headers: {
       Accept: accept,
-      'User-Agent': 'LearnFlowCourseReader/1.0',
+      'User-Agent': 'MINUORACourseReader/1.0',
     },
     signal: AbortSignal.timeout(10_000),
   });

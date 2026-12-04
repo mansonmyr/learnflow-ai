@@ -1,5 +1,5 @@
 /**
- * LearnFlow — server-side Course Web Reader (Netlify Function).
+ * MINUORA — server-side Course Web Reader (Netlify Function).
  *
  * POST /.netlify/functions/read-course-page
  * Body: { url: string }
@@ -73,7 +73,7 @@ const MAX_RESPONSE_BYTES = 2_000_000;
 const TOTAL_TIMEOUT_MS = 12_000;
 const MAX_REDIRECTS = 3;
 const FETCH_USER_AGENT =
-  'LearnFlowAI/1.0 (course page reader; +https://learnflow.example)';
+  'MINUORACourseReader/1.0 (course page reader; +https://minuora.netlify.app)';
 
 export const READER_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const RATE_LIMIT_PER_USER = 10; // requests per window
@@ -83,7 +83,7 @@ export const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 
 /**
  * Provider policy registry — three distinct concepts:
- *  1. Provider policy (may LearnFlow fetch this host at all?)
+ *  1. Provider policy (may MINUORA fetch this host at all?)
  *  2. Network retrieval result (what actually happened)
  *  3. Browser CORS behaviour (irrelevant server-side — not a status here)
  *
@@ -448,7 +448,7 @@ async function safeGetWithRedirects(
       return {
         ok: false,
         outcome: 'network_error',
-        message: 'LearnFlow could not reach the course website. Your course link remains saved.',
+        message: 'MINUORA could not reach the course website. Your course link remains saved.',
       };
     }
 
@@ -785,7 +785,7 @@ export default async function handler(request: Request): Promise<Response> {
     return json({
       ok: false,
       outcome: 'policy_restricted',
-      message: `${url.hostname.replace(/^www\./, '')} prohibits automated page retrieval in its terms of use, so LearnFlow does not fetch this page. Open the course page and paste your own notes or an authorised outline instead.`,
+      message: `${url.hostname.replace(/^www\./, '')} prohibits automated page retrieval in its terms of use, so MINUORA does not fetch this page. Open the course page and paste your own notes or an authorised outline instead.`,
     });
   }
 

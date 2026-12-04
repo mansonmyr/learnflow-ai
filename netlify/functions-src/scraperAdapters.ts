@@ -1,9 +1,9 @@
 /**
- * Server-side web extraction adapters for LearnFlow AI.
+ * Server-side web extraction adapters for MINUORA.
  *
  * All configuration lives in server-side environment variables only
  * (never VITE_*). When optional external scrapers are not configured,
- * callers fall back cleanly to LearnFlow's built-in SSRF-hardened
+ * callers fall back cleanly to MINUORA's built-in SSRF-hardened
  * HTML/JSON-LD extractor.
  *
  * Scraper Evaluation Record:
@@ -12,7 +12,7 @@
  *   FIRECRAWL_API_URL (self-hosted) or FIRECRAWL_API_KEY is configured.
  *   Runtime note: A full self-hosted Firecrawl stack (Playwright/Redis/workers)
  *   cannot run inside a single Netlify Function; it runs as an external or
- *   local service accessed via REST (/v1/scrape). Bounded to single-page
+ *   local service accessed via REST (/v2/scrape). Bounded to single-page
  *   or targeted outline extraction.
  * - LLM Scraper (https://github.com/mishushakov/llm-scraper):
  *   Optional schema-based extraction adapter for permitted content when
@@ -34,7 +34,7 @@ export const ULTIMATE_WEB_SCRAPER_EVALUATION = {
   runtime: 'PHP',
   decision: 'drop' as const,
   rationale:
-    'LearnFlow runs on TypeScript/Node (Vite + Netlify Functions). Adding a PHP runtime is unjustified when Firecrawl and Node HTML/JSON-LD extraction already cover static and JS-rendered pages.',
+    'MINUORA runs on TypeScript/Node (Vite + Netlify Functions). Adding a PHP runtime is unjustified when Firecrawl and Node HTML/JSON-LD extraction already cover static and JS-rendered pages.',
 };
 
 export type ScraperExtractionResult = {

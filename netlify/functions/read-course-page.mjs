@@ -42150,7 +42150,7 @@ async function ghRequest(path, accept, fetchFn) {
   const response = await fetchFn(`https://api.github.com${path}`, {
     headers: {
       Accept: accept,
-      "User-Agent": "LearnFlowCourseReader/1.0"
+      "User-Agent": "MINUORACourseReader/1.0"
     },
     signal: AbortSignal.timeout(1e4)
   });
@@ -42492,9 +42492,9 @@ var GITHUB_ADAPTER = {
     publicPageReader: "page_reader_requires_review"
   },
   apiDocsUrl: "https://docs.github.com/rest",
-  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. LearnFlow reads the README and repo listing only \u2014 bounded, no recursive crawl.",
+  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. MINUORA reads the README and repo listing only \u2014 bounded, no recursive crawl.",
   availableFields: ["name", "description", "default branch", "license", "README headings", "README list items"],
-  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). LearnFlow stores only the extracted outline and the repo URL.",
+  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). MINUORA stores only the extracted outline and the repo URL.",
   fetchViaApi: (url, courseId) => {
     const [owner, repo] = courseId.split("/");
     if (!owner || !repo) return Promise.reject(new Error("GITHUB_NOT_FOUND"));
@@ -44031,7 +44031,7 @@ function mergeStructures(parts) {
 var MAX_RESPONSE_BYTES = 2e6;
 var TOTAL_TIMEOUT_MS = 12e3;
 var MAX_REDIRECTS = 3;
-var FETCH_USER_AGENT = "LearnFlowAI/1.0 (course page reader; +https://learnflow.example)";
+var FETCH_USER_AGENT = "MINUORACourseReader/1.0 (course page reader; +https://minuora.netlify.app)";
 var READER_CACHE_TTL_MS = 10 * 60 * 1e3;
 var RATE_LIMIT_PER_USER = 10;
 var RATE_LIMIT_WINDOW_MS = 60 * 60 * 1e3;
@@ -44222,7 +44222,7 @@ async function safeGetWithRedirects(startUrl) {
       return {
         ok: false,
         outcome: "network_error",
-        message: "LearnFlow could not reach the course website. Your course link remains saved."
+        message: "MINUORA could not reach the course website. Your course link remains saved."
       };
     }
     if ([301, 302, 303, 307, 308].includes(result.status)) {
@@ -44481,7 +44481,7 @@ async function handler(request) {
     return json({
       ok: false,
       outcome: "policy_restricted",
-      message: `${url.hostname.replace(/^www\./, "")} prohibits automated page retrieval in its terms of use, so LearnFlow does not fetch this page. Open the course page and paste your own notes or an authorised outline instead.`
+      message: `${url.hostname.replace(/^www\./, "")} prohibits automated page retrieval in its terms of use, so MINUORA does not fetch this page. Open the course page and paste your own notes or an authorised outline instead.`
     });
   }
   const caller = await verifyCaller(request);

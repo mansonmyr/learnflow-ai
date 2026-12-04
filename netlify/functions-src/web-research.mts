@@ -1,7 +1,7 @@
 /**
  * Netlify Function: web-research
  *
- * Server-side web research tools for LearnFlow AI, exposed to the Gemini
+ * Server-side web research tools for MINUORA, exposed to the Gemini
  * orchestration layer as callable tools:
  *   - web_search    (Firecrawl Search API, POST /v2/search)
  *   - fetch_webpage (Firecrawl Scrape API, POST /v2/scrape)
@@ -343,7 +343,7 @@ export async function toolFetchWebpage(input: FetchWebpageInput, fetchFn: typeof
       ok: false,
       tool: 'fetch_webpage',
       reason: 'policy_restricted',
-      message: `${check.url.hostname.replace(/^www\./, '')} prohibits automated retrieval in its terms of use. LearnFlow does not fetch this page.`,
+      message: `${check.url.hostname.replace(/^www\./, '')} prohibits automated retrieval in its terms of use. MINUORA does not fetch this page.`,
     };
   }
   const format = input.format === 'html' ? 'html' : 'markdown';
@@ -426,7 +426,7 @@ export async function toolCrawlWebsite(input: CrawlWebsiteInput, fetchFn: typeof
       ok: false,
       tool: 'crawl_website',
       reason: 'policy_restricted',
-      message: `${hostname.replace(/^www\./, '')} prohibits automated retrieval in its terms of use. LearnFlow does not crawl this site.`,
+      message: `${hostname.replace(/^www\./, '')} prohibits automated retrieval in its terms of use. MINUORA does not crawl this site.`,
     };
   }
   const maxPages = Math.min(Math.max(1, input.maxPages ?? 5), RESEARCH_LIMITS.MAX_CRAWL_PAGES);
@@ -525,7 +525,7 @@ export async function toolCrawlWebsite(input: CrawlWebsiteInput, fetchFn: typeof
  *
  * Scope guard (directive §2 Interact):
  *  - Only available when the caller supplies a scrapeId returned by a
- *    LearnFlow-initiated fetch_webpage call in the SAME research turn —
+ *    MINUORA-initiated fetch_webpage call in the SAME research turn —
  *    never a user- or model-invented session id.
  *  - The interaction is a FIXED, allowlisted extraction snippet executed in
  *    the page's sandbox: it may read the current page's title/URL, collect
@@ -569,7 +569,7 @@ export async function toolInteractScrape(input: InteractScrapeInput, fetchFn: ty
   // Session ids are Firecrawl UUIDs — accept only that shape, and only from
   // our own scrape flow (the caller passes what fetch_webpage returned).
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(scrapeId)) {
-    return { ok: false, tool: 'interact_scrape', reason: 'invalid_request', message: 'A valid scrapeId from a LearnFlow page retrieval is required.' };
+    return { ok: false, tool: 'interact_scrape', reason: 'invalid_request', message: 'A valid scrapeId from a MINUORA page retrieval is required.' };
   }
   const clickPattern = (input.clickLinkText ?? '').trim();
   if (clickPattern.length > 100) {

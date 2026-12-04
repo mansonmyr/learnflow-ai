@@ -42053,7 +42053,7 @@ async function ghRequest(path, accept, fetchFn) {
   const response = await fetchFn(`https://api.github.com${path}`, {
     headers: {
       Accept: accept,
-      "User-Agent": "LearnFlowCourseReader/1.0"
+      "User-Agent": "MINUORACourseReader/1.0"
     },
     signal: AbortSignal.timeout(1e4)
   });
@@ -42395,9 +42395,9 @@ var GITHUB_ADAPTER = {
     publicPageReader: "page_reader_requires_review"
   },
   apiDocsUrl: "https://docs.github.com/rest",
-  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. LearnFlow reads the README and repo listing only \u2014 bounded, no recursive crawl.",
+  apiRequirements: "GitHub's public REST API serves public repository metadata and content without authentication. MINUORA reads the README and repo listing only \u2014 bounded, no recursive crawl.",
   availableFields: ["name", "description", "default branch", "license", "README headings", "README list items"],
-  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). LearnFlow stores only the extracted outline and the repo URL.",
+  dataUseRestrictions: "Public repository content via the official API. Private repos require auth (not supported). MINUORA stores only the extracted outline and the repo URL.",
   fetchViaApi: (url, courseId) => {
     const [owner, repo] = courseId.split("/");
     if (!owner || !repo) return Promise.reject(new Error("GITHUB_NOT_FOUND"));
@@ -42777,7 +42777,7 @@ async function toolFetchWebpage(input, fetchFn = fetch) {
       ok: false,
       tool: "fetch_webpage",
       reason: "policy_restricted",
-      message: `${check.url.hostname.replace(/^www\./, "")} prohibits automated retrieval in its terms of use. LearnFlow does not fetch this page.`
+      message: `${check.url.hostname.replace(/^www\./, "")} prohibits automated retrieval in its terms of use. MINUORA does not fetch this page.`
     };
   }
   const format = input.format === "html" ? "html" : "markdown";
@@ -42837,7 +42837,7 @@ async function toolCrawlWebsite(input, fetchFn = fetch) {
       ok: false,
       tool: "crawl_website",
       reason: "policy_restricted",
-      message: `${hostname.replace(/^www\./, "")} prohibits automated retrieval in its terms of use. LearnFlow does not crawl this site.`
+      message: `${hostname.replace(/^www\./, "")} prohibits automated retrieval in its terms of use. MINUORA does not crawl this site.`
     };
   }
   const maxPages = Math.min(Math.max(1, input.maxPages ?? 5), RESEARCH_LIMITS.MAX_CRAWL_PAGES);
@@ -42918,7 +42918,7 @@ var INTERACT_WALL_CLOCK_MS = 45e3;
 async function toolInteractScrape(input, fetchFn = fetch) {
   const scrapeId = (input.scrapeId ?? "").trim();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(scrapeId)) {
-    return { ok: false, tool: "interact_scrape", reason: "invalid_request", message: "A valid scrapeId from a LearnFlow page retrieval is required." };
+    return { ok: false, tool: "interact_scrape", reason: "invalid_request", message: "A valid scrapeId from a MINUORA page retrieval is required." };
   }
   const clickPattern = (input.clickLinkText ?? "").trim();
   if (clickPattern.length > 100) {
