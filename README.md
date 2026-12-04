@@ -61,9 +61,9 @@ The multi-step course wizard lets the learner review the title, provider, descri
 
 When AI structuring is available, Firebase AI Logic with Gemini can propose a structured course draft. The result is schema-validated and remains editable. AI is optional: the deterministic text parser and manual workflow provide a fallback when model access, quota or configuration is unavailable. A successful live Gemini request has not yet been confirmed for the release environment, so AI availability must be checked at runtime.
 
-### ILMUtime
+### Study Planner
 
-ILMUtime is MINUORA's study-planning area. Its tagline is **Your time for knowledge.**
+Study Planner is MINUORA's study-planning area. 
 
 The planner is deterministic TypeScript logic. It uses:
 
@@ -80,7 +80,7 @@ A generated timetable starts as a draft. The four-panel review contains Plan Ove
 
 The schedule view supports completion with actual study minutes, missed or cancelled status, manual time changes, and locking a block against automatic changes. Replanning missed work produces a proposal for review; it does not overwrite the plan without approval.
 
-ILMUtime also includes study streak settings and a dashboard based on recorded focus minutes. Calendar export downloads an iCalendar (.ics) file for one-off import into Apple Calendar, Outlook or Google Calendar. This is not continuous two-way calendar synchronisation.
+Calendar export downloads an iCalendar (.ics) file for one-off import into Apple Calendar, Outlook or Google Calendar. This is not continuous two-way calendar synchronisation.
 
 ### Focus Mode
 
@@ -90,7 +90,7 @@ Available timer choices include Classic Pomodoro (25/5), Extended Focus (50/10),
 
 Locally generated background soundscapes use the browser Web Audio API. The user can select a sound, play or pause it, mute it, adjust volume and set an auto-stop countdown. No prerecorded music library or streaming service is used.
 
-Focus-session records use a durable IndexedDB outbox before Firestore confirmation. Pending records can be retried after the app becomes online or active again. The timer itself never marks a course task complete. To update course progress, the learner uses ILMUtime.
+Focus-session records use a durable IndexedDB outbox before Firestore confirmation. Pending records can be retried after the app becomes online or active again. The timer itself never marks a course task complete. To update course progress, the learner uses Study Planner.
 
 ### Settings
 
@@ -125,14 +125,14 @@ The integrations have different levels of structure. Microsoft Learn and GitHub 
 
 ### What makes MINUORA different
 
-Many course planners begin with a blank task list. MINUORA starts with course information and helps convert it into a structured workload. The learner then reviews that workload before ILMUtime schedules it. The schedule itself is produced by deterministic TypeScript logic, so available hours, deadlines, daily limits, buffers and session lengths are handled by explicit rules. Gemini is used only for optional course structuring, not for deciding the timetable.
+Many course planners begin with a blank task list. MINUORA starts with course information and helps convert it into a structured workload. The learner then reviews that workload before Study Planner schedules it. The schedule itself is produced by deterministic TypeScript logic, so available hours, deadlines, daily limits, buffers and session lengths are handled by explicit rules. Gemini is used only for optional course structuring, not for deciding the timetable.
 
 ## 4. Technology stack
 
 | Area | Technology | Use in MINUORA |
 |---|---|---|
 | Frontend | React, TypeScript, Vite | Responsive application and typed domain logic. |
-| Navigation | React Router | Sign-in, Dashboard, My Courses, ILMUtime, Focus Mode and Settings routes. |
+| Navigation | React Router | Sign-in, Dashboard, My Courses, Study Planner, Focus Mode and Settings routes. |
 | Authentication | Firebase Authentication | Email/password and Google sign-in. |
 | Data persistence | Cloud Firestore | User-scoped courses, modules, tasks, availability, study blocks and focus history. |
 | Access protection | Firebase Security Rules and Firebase App Check | User data isolation and attestation checks for protected server requests. |
