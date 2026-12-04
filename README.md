@@ -1,10 +1,10 @@
-# LearnFlow AI
+# MINUORA
 
-<img width="1920" height="1080" alt="Product Banner_LearnFlow" src="https://github.com/user-attachments/assets/b83f2f00-89ae-475f-b668-00a71b0c4f7c" />
+<img width="1920" height="1080" alt="Product Banner_MINUORA" src="https://github.com/user-attachments/assets/b83f2f00-89ae-475f-b668-00a71b0c4f7c" />
 
 **Jom Bina Hackathon project | Product overview, features and technology**
 
-LearnFlow AI is a personal learning workspace for independent online learners and working adults. It helps turn course information into an editable workload, fit that workload around a learner's actual availability, track focused study time, and revise a plan after a missed session.
+MINUORA is a personal learning workspace for independent online learners and working adults. It helps turn course information into an editable workload, fit that workload around a learner's actual availability, track focused study time, and revise a plan after a missed session.
 
 **Product line:** Turn your course into a study plan you can actually keep.
 
@@ -14,21 +14,21 @@ Self-directed learners often receive course information in several formats: a co
 
 A plan can become unusable after one missed session. The learner then has to decide which work to move, find new available time and avoid disturbing work already completed or deliberately protected.
 
-LearnFlow addresses this coordination problem with one connected learning workflow:
+MINUORA addresses this coordination problem with one connected learning workflow:
 
 **Course information → reviewed course structure → feasible study plan → focus session → progress record → missed-session recovery.**
 
-The aim is to reduce the administrative effort around self-directed learning while keeping decisions under the learner's control. LearnFlow does not replace course providers, deliver course lessons, or claim that a generated timetable improves educational outcomes. The product hypothesis is tested through real learner use and feedback.
+The aim is to reduce the administrative effort around self-directed learning while keeping decisions under the learner's control. MINUORA does not replace course providers, deliver course lessons, or claim that a generated timetable improves educational outcomes. The product hypothesis is tested through real learner use and feedback.
 
 ### Target users
 
 The primary users are independent learners and working adults who study outside fixed work or personal commitments. University students and professionals taking supplementary online courses are also within scope.
 
-The interface is designed for a MacBook or laptop as the main planning device, with responsive support for iPad-sized screens. LearnFlow is a web application with PWA support, not a native macOS or iPadOS application.
+The interface is designed for a MacBook or laptop as the main planning device, with responsive support for iPad-sized screens. MINUORA is a web application with PWA support, not a native macOS or iPadOS application.
 
 ### Why this approach differs from a basic study planner
 
-- **Course intake before scheduling.** LearnFlow can start with course material and help convert it into modules and tasks, rather than requiring the learner to build every task from scratch.
+- **Course intake before scheduling.** MINUORA can start with course material and help convert it into modules and tasks, rather than requiring the learner to build every task from scratch.
 - **Visible source and confidence context.** Imported, calculated, AI-proposed and user-entered values are distinguished. Missing information remains missing until the learner supplies it.
 - **A deterministic scheduling engine.** A language model does not decide time slots. The TypeScript planner applies the learner's availability, dates, daily limits, session lengths, buffers and timezone.
 - **Human approval at each step.** The learner reviews course details and the draft timetable before saving them.
@@ -47,7 +47,7 @@ My Courses lists the learner's saved courses and indicates whether a course is a
 
 ### Course intake and course review
 
-LearnFlow supports several ways to start a course record:
+MINUORA supports several ways to start a course record:
 
 | Intake route | What it does | Important distinction |
 |---|---|---|
@@ -65,7 +65,7 @@ When AI structuring is available, Firebase AI Logic with Gemini can propose a st
 
 ### ILMUtime
 
-ILMUtime is LearnFlow's study-planning area. Its tagline is **Your time for knowledge.**
+ILMUtime is MINUORA's study-planning area. Its tagline is **Your time for knowledge.**
 
 The planner is deterministic TypeScript logic. It uses:
 
@@ -100,7 +100,7 @@ Settings contains account information, timezone, planning horizon, preferred/min
 
 ## 3. E-learning platforms and course-source support
 
-LearnFlow supports several course sources through different integration methods. Some sources provide structured catalogue data through an API, while others are read from publicly accessible course pages. The resulting information is used to prefill a course draft that the learner can review and edit.
+MINUORA supports several course sources through different integration methods. Some sources provide structured catalogue data through an API, while others are read from publicly accessible course pages. The resulting information is used to prefill a course draft that the learner can review and edit.
 
 | Platform/source | Integration method | Information used for course auto-fill |
 |---|---|---|
@@ -115,23 +115,23 @@ LearnFlow supports several course sources through different integration methods.
 
 ### How course-page auto-fill works
 
-LearnFlow uses a layered extraction pipeline:
+MINUORA uses a layered extraction pipeline:
 
 1. **Provider-specific adapters** identify known platforms and retrieve structured catalogue information when an API is available.
 2. **Firecrawl v2** reads supported course pages and returns page content, metadata and links for course-outline extraction.
 3. **LLM Scraper** is an optional schema-based extraction method for supported page-reading workflows.
-4. **LearnFlow's built-in HTML and JSON-LD parser** extracts titles, descriptions, metadata and syllabus headings as a deterministic fallback.
+4. **MINUORA's built-in HTML and JSON-LD parser** extracts titles, descriptions, metadata and syllabus headings as a deterministic fallback.
 5. **The learner reviews the draft** and can correct the course title, modules, tasks, descriptions and estimated workload before saving.
 
 The integrations have different levels of structure. Microsoft Learn and GitHub use dedicated API-based adapters. Coursera uses a catalogue metadata adapter alongside page reading. FutureLearn, Udemy and edX use page extraction. MIT OpenCourseWare uses the general page parser. Forage is deliberately entered manually.
 
-### What makes LearnFlow different
+### What makes MINUORA different
 
-Many course planners begin with a blank task list. LearnFlow starts with course information and helps convert it into a structured workload. The learner then reviews that workload before ILMUtime schedules it. The schedule itself is produced by deterministic TypeScript logic, so available hours, deadlines, daily limits, buffers and session lengths are handled by explicit rules. Gemini is used only for optional course structuring, not for deciding the timetable.
+Many course planners begin with a blank task list. MINUORA starts with course information and helps convert it into a structured workload. The learner then reviews that workload before ILMUtime schedules it. The schedule itself is produced by deterministic TypeScript logic, so available hours, deadlines, daily limits, buffers and session lengths are handled by explicit rules. Gemini is used only for optional course structuring, not for deciding the timetable.
 
 ## 4. Technology stack
 
-| Area | Technology | Use in LearnFlow |
+| Area | Technology | Use in MINUORA |
 |---|---|---|
 | Frontend | React, TypeScript, Vite | Responsive application and typed domain logic. |
 | Navigation | React Router | Sign-in, Dashboard, My Courses, ILMUtime, Focus Mode and Settings routes. |
@@ -158,7 +158,7 @@ The Netlify course-reader function verifies a Firebase ID token and an App Check
 
 PDF text extraction and screenshot OCR are browser-side workflows. The selected PDF/image is not uploaded as part of OCR. Focus-session writes are staged in IndexedDB until Firestore confirms them.
 
-The PWA service worker is intentionally conservative and caches the app shell. LearnFlow is not advertised as a fully offline learning platform. Browser support for background behaviour varies by device and operating system.
+The PWA service worker is intentionally conservative and caches the app shell. MINUORA is not advertised as a fully offline learning platform. Browser support for background behaviour varies by device and operating system.
 
 ## 6. Run locally
 
@@ -205,7 +205,7 @@ Firestore emulator rule tests are available through the configured test and emul
 
 ## 8. Project documentation
 
-- [User guide](docs/USER_GUIDE.md): step-by-step instructions for using LearnFlow.
+- [User guide](docs/USER_GUIDE.md): step-by-step instructions for using MINUORA.
 - [Product requirements](https://github.com/mansonmyr/learnflow-ai/blob/docs/hackathon-readme-user-guide/docs/PRD.md): target users, product goals and acceptance criteria.
 - [Technical specification](https://github.com/mansonmyr/learnflow-ai/blob/docs/hackathon-readme-user-guide/docs/SPECIFICATION.md): application architecture and implementation requirements.
 - [Scope amendment](https://github.com/mansonmyr/learnflow-ai/blob/docs/hackathon-readme-user-guide/docs/SCOPE_AMENDMENT_v2.0.md): approved additions to the original product scope.
@@ -214,7 +214,7 @@ The supporting product and technical documents are maintained on the documentati
 
 ## 9. Third-party acknowledgements
 
-LearnFlow uses and acknowledges the work and services of the following projects and providers:
+MINUORA uses and acknowledges the work and services of the following projects and providers:
 
 - **Google Firebase**: Firebase Authentication, Cloud Firestore, Firebase App Check and Firebase AI Logic.
 - **Google Gemini**: optional model provider used through Firebase AI Logic for course structuring.
@@ -227,5 +227,5 @@ LearnFlow uses and acknowledges the work and services of the following projects 
 - **PDF.js and Tesseract.js**: local PDF text extraction and OCR.
 - **Zod, Vitest and oxlint**: schema validation, testing and linting.
 
-Each third-party name and logo remains the property of its respective owner. LearnFlow is an independent hackathon project and is not endorsed by the listed providers. Refer to the relevant upstream project licences, attribution requirements and service terms. The repository includes its own GPL-3.0 licence.
+Each third-party name and logo remains the property of its respective owner. MINUORA is an independent hackathon project and is not endorsed by the listed providers. Refer to the relevant upstream project licences, attribution requirements and service terms. The repository includes its own GPL-3.0 licence.
 
