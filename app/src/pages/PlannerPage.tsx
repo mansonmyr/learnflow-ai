@@ -791,8 +791,18 @@ export default function PlannerPage() {
                     <span>
                       <strong>{m.localDate}</strong> · {m.title}
                     </span>
-                    <span className="chip">
-                      Missed ({m.actualMinutes ?? 0} / {m.plannedMinutes} min studied)
+                    <span className="wizard-inline-actions">
+                      <span className="chip">
+                        Missed ({m.actualMinutes ?? 0} / {m.plannedMinutes} min studied)
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => handleProposeRecovery([m.id])}
+                        disabled={loading || busy}
+                      >
+                        Replan
+                      </button>
                     </span>
                   </li>
                 ))}

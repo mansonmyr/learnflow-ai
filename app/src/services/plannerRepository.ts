@@ -231,6 +231,7 @@ export async function applyApprovedPlan(
 
   // Remove old unprotected planned blocks that are not in proposedBlocks
   const proposedIds = new Set(proposedBlocks.map((b) => b.id));
+  const missedIds = new Set(updatedMissedBlocks.map((b) => b.id));
   for (const blk of existingBlocks) {
     const isProtected =
       blk.status === 'completed' ||
@@ -255,7 +256,15 @@ export async function applyApprovedPlan(
     );
   }
 
+  // Block IDs are deterministic (`blk-<taskId>-<startMs>`), so a recovery
+  // proposal for the same task at the same start collides with the missed
+  // block's doc. The missed write above already recorded that document —
+  // writing the planned proposal to the same ID would merge over
+  // `status` and erase the missed record.
   for (const blk of proposedBlocks) {
+    if (blk.status === 'planned' && missedIds.has(blk.id)) {
+      continue;
+    }
     batch.set(
       doc(db, `${userStudyBlocksPath(uid)}/${blk.id}`),
       {
