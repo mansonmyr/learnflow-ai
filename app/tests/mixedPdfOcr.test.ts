@@ -38,11 +38,16 @@ async function napiRenderPageToPng(
 }
 
 // Tesseract in Node: worker resolves from the package's node build, core
-// from tesseract.js-core, language data from the installed tessdata cache.
+// from tesseract.js-core. Language data must come from the repo's own
+// self-hosted copy — in Node mode tesseract.js treats a non-URL langPath
+// as a LOCAL DIRECTORY (adapter.readCache(`${langPath}/eng.traineddata.gz`)),
+// so the browser-relative '/tesseract/lang' resolved as a nonexistent
+// absolute path and every real-OCR test hung until timeout (ENOENT inside
+// the worker, promise never settled). Point it at the actual directory.
 const OCR_OPTIONS = {
   renderPageToPng: napiRenderPageToPng,
   // Node-native Tesseract worker (no browser path override).
-  tesseractOptions: { workerPath: null },
+  tesseractOptions: { workerPath: null, langPath: resolve(__dirname, '../public/tesseract/lang') },
 };
 
 const FIXTURES = resolve(__dirname, 'fixtures');
