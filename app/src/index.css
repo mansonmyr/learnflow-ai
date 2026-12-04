@@ -290,6 +290,22 @@ a { color: var(--primary); }
   overflow-wrap: anywhere;
 }
 
+/* Header with right-aligned actions (GitHub button etc.); the base
+   .page-header is a plain block, so layout lives on the variant. */
+.page-header.page-header-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.dashboard-github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+
 .page-header p {
   color: var(--text-muted);
   margin: 0;
@@ -1583,14 +1599,6 @@ html[data-theme="light"] .btn-secondary {
   .streak-week { grid-template-columns: repeat(4, 1fr); }
 }
 
-/* ---------- Needs-Duration compact scrollable panel (Phase 5B A2) ---------- */
-
-.needs-estimate-scroll {
-  max-height: 320px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
 .intake-subgroup { margin-top: 0.75rem; }
 
 /* ---------- Soundscape picker (spacious flat grid) ---------- */
@@ -1635,8 +1643,7 @@ html[data-theme="light"] .btn-secondary {
 
 .focus-sound-grid {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
   gap: 0.5rem;
   padding-bottom: 0.4rem;
 }

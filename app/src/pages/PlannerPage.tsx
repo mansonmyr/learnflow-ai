@@ -685,7 +685,6 @@ export default function PlannerPage() {
 
             <div className="card">
               <h2>Needs Duration Estimate ({tasksMissingEstimate.length})</h2>
-              <div className="needs-estimate-scroll">
               {tasksMissingEstimate.length === 0 ? (
                 <p className="muted">All active tasks have duration estimates.</p>
               ) : (
@@ -720,7 +719,6 @@ export default function PlannerPage() {
                   ))}
                 </ul>
               )}
-              </div>
             </div>
 
             <div className="card">
