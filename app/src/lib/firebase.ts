@@ -54,7 +54,10 @@ export function getFirebaseServices(): FirebaseServices {
 
   let appCheckEnabled = false;
   let appCheckInstance: AppCheck | null = null;
-  if (config.appCheckSiteKey) {
+  // reCAPTCHA Enterprise needs a DOM (recaptcha script); Node test runtimes
+  // and other non-browser hosts must not attempt initialization.
+  const hasDom = typeof document !== 'undefined';
+  if (config.appCheckSiteKey && hasDom) {
     appCheckInstance = initializeAppCheck(app, {
       provider: new ReCaptchaEnterpriseProvider(config.appCheckSiteKey),
       isTokenAutoRefreshEnabled: true,

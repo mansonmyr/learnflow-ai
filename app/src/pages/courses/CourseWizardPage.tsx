@@ -17,8 +17,9 @@ import {
   validateStep,
 } from '../../domain/wizardSteps';
 import { recogniseCourseUrl, type RecognitionResult } from '../../domain/providerRecognition';
+import type { Provenance } from '../../domain/courseSchema';
 import { importGitHubRepository } from '../../domain/githubImporter';
-import { readCoursePage, type ReaderResult } from '../../services/courseUrlReader';
+import { readCoursePage, type CourseMetadata, type AdditionalMetadataEntry, type ReaderResult } from '../../services/courseUrlReader';
 import {
     loadAvailability,
     saveWeeklyWindow,
@@ -55,14 +56,14 @@ type OutlineModules = { title: string; lessons: { title: string; durationMinutes
 
 /** Prefill-only helper: returns `base` when the incoming value is empty,
  *  otherwise keeps what the learner entered (§12: never overwrite edits). */
-export function prefillField<T>(
-  base: { value: T | null; provenance: string },
-  incoming: { value: T | null; provenance: string },
+export function prefillField<T, P extends Provenance>(
+  base: { value: T | null; provenance: P },
+  incoming: { value: T | null; provenance: P },
   incomingProvenance: 'source_stated' | 'derived',
-): { value: T | null; provenance: string } {
+): { value: T | null; provenance: P } {
   if (base.value !== null && base.value !== undefined && base.value !== ('' as unknown as T)) return base;
   if (incoming.value === null || incoming.value === undefined) return base;
-  return { value: incoming.value, provenance: incomingProvenance };
+  return { value: incoming.value, provenance: incomingProvenance as P };
 }
 
 /** Build module draft objects from a retrieved outline (same mapping the
@@ -222,7 +223,7 @@ export function prefillFromCourseMetadata(
     // "Additional detected information" panel (§4.2/§12).
     additionalDetected: [
       ...detected,
-      ...(extra ?? []).map((e) => ({ label: e.label, value: e.value, provenance: e.provenance, sourceUrl: e.sourceUrl ?? sourceUrl })),
+      ...(extra ?? []).map((e) => ({ label: e.label, value: e.value, provenance: e.provenance as Provenance, sourceUrl: e.sourceUrl ?? sourceUrl })),
     ]
       // Dedupe by label+value so repeat retrieval never doubles entries.
       .filter((entry, i, all) => all.findIndex((x) => x.label === entry.label && x.value === entry.value) === i)
@@ -1489,7 +1490,7 @@ function UrlImportStage({
   return (
     <div className="source-panel">
       <p className="muted">
-        LearnFlow reads publicly accessible course pages to extract the title,
+        MINUORA reads publicly accessible course pages to extract the title,
         description and any visible syllabus outline. Sites that block
         automated reading (login walls, bot protection) are reported honestly
         — you can always paste the information instead.
@@ -1616,7 +1617,7 @@ function ReaderResultPanel({
         )}
         {!metadata.metadataStoragePermitted && (
           <p className="form-notice" role="note">
-            Storing this provider's retrieved metadata in LearnFlow is not yet
+            Storing this provider's retrieved metadata in MINUORA is not yet
             confirmed as permitted. The course link is saved and you can enter
             the details yourself — the retrieved preview is shown for
             reference only and is not stored.
@@ -1865,7 +1866,7 @@ function DetailsStage({
       {draft.sourceUrl && (
         <p className="muted source-ref">
           Course reference: <a href={draft.sourceUrl} target="_blank" rel="noreferrer noopener">{draft.sourceUrl}</a>
-          <br />Saved as a reference only — LearnFlow did not retrieve this page.
+          <br />Saved as a reference only — MINUORA did not retrieve this page.
         </p>
       )}
       {draft.sourceDocumentName && (

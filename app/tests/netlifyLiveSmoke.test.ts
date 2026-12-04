@@ -6,7 +6,7 @@ describe('netlify function — live permitted-site retrieval (controlled smoke)'
     // shared module against a genuinely public, CORS-irrelevant server fetch.
     const { extractPageContent, looksLikeSyllabus } = await import('../src/domain/coursePageExtraction');
     const response = await fetch('https://learn.microsoft.com/en-us/training/paths/get-started-with-artificial-intelligence-on-azure/', {
-      headers: { 'User-Agent': 'LearnFlowAI/1.0 (course page reader)' },
+      headers: { 'User-Agent': 'MINUORA/1.0 (course page reader)' },
     });
     console.log('MS Learn HTTP status:', response.status);
     expect(response.status).toBe(200);
@@ -21,7 +21,7 @@ describe('netlify function — live permitted-site retrieval (controlled smoke)'
 
   it('reports transient upstream 503s honestly (observed on Gutenberg)', { timeout: 40_000 }, async () => {
     const response = await fetch('https://www.gutenberg.org/files/2701/2701-0.txt', {
-      headers: { 'User-Agent': 'LearnFlowAI/1.0 (course page reader)' },
+      headers: { 'User-Agent': 'MINUORA/1.0 (course page reader)' },
     });
     console.log('Gutenberg HTTP status:', response.status);
     // Gutenberg intermittently returns 503 to datacenter traffic. We record
@@ -30,10 +30,10 @@ describe('netlify function — live permitted-site retrieval (controlled smoke)'
   });
 
   it('records Coursera server-side behaviour (policy still refuses retrieval)', { timeout: 40_000 }, async () => {
-    // Observation only: the page may fetch fine server-side, but LearnFlow's
+    // Observation only: the page may fetch fine server-side, but MINUORA's
     // policy registry refuses Coursera retrieval regardless (documented ToS).
     const response = await fetch('https://www.coursera.org/learn/machine-learning', {
-      headers: { 'User-Agent': 'LearnFlowAI/1.0 (course page reader)' },
+      headers: { 'User-Agent': 'MINUORA/1.0 (course page reader)' },
     });
     console.log('Coursera HTTP status:', response.status);
     expect(response.status).toBeGreaterThan(0);

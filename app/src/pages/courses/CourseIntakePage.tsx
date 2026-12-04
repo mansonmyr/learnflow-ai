@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
-import type { PdfExtractionResult, PdfFailureReason } from '../../domain/pdfExtraction';
+import { PDF_MAX_BYTES, PDF_MAX_PAGES, type PdfExtractionResult, type PdfFailureReason } from '../../domain/pdfExtraction';
 import { importPdfWithOcrRecovery } from '../../domain/pdfOcr';
 import { importGitHubRepository } from '../../domain/githubImporter';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
@@ -115,7 +115,7 @@ export default function CourseIntakePage() {
     <section className="page">
       <header className="page-header">
         <h1>Add a course</h1>
-        <p>Choose how you'd like to bring the course information into LearnFlow.</p>
+        <p>Choose how you'd like to bring the course information into MINUORA.</p>
       </header>
 
       {method === 'choose' && (
@@ -214,7 +214,7 @@ export default function CourseIntakePage() {
           <h2>Import a PDF outline</h2>
           <p className="muted">
             The file stays on your device — text is extracted locally in the browser and the
-            PDF is never uploaded. Selectable-text PDFs up to 15 MB and 100 pages.
+            PDF is never uploaded. Selectable-text PDFs up to {Math.round(PDF_MAX_BYTES / (1024 * 1024))} MB and {PDF_MAX_PAGES} pages.
           </p>
           <label className="file-drop">
             <input

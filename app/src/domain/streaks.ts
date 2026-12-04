@@ -1,5 +1,5 @@
 /**
- * ILMUtime Streaks (Phase 5A §7) — pure calculation over actual
+ * Study Plan Streaks (Phase 5A §7) — pure calculation over actual
  * focus-session records.
  *
  * A study day qualifies when summed actualMinutes across that LOCAL day

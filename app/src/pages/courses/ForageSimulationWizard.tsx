@@ -3,13 +3,13 @@
  * (Phase 5A §8).
  *
  * CRITICAL POLICY: Forage is NEVER scraped, fetched, crawled or parsed by
- * LearnFlow — no Firecrawl, no browser automation, no network retrieval of
+ * MINUORA — no Firecrawl, no browser automation, no network retrieval of
  * any kind. The learner types their own simulation name and tasks; the
  * supplied URL is stored as a link reference only and opened in a new tab
  * on the learner's own device.
  *
  * Saves through the existing course/task model (saveCourse) so tasks are
- * immediately available to the deterministic ILMUtime planner.
+ * immediately available to the deterministic Study Plan planner.
  */
 
 import { useMemo, useState } from 'react';
@@ -136,7 +136,7 @@ export function ForageSimulationWizard() {
         sourceType: 'url_reference',
         sourceUrl: simulationUrl.trim(),
         importNote:
-          'Manually entered Forage simulation. LearnFlow never retrieves Forage content — the URL is a reference only; the simulation itself stays on the Forage website.',
+          'Manually entered Forage simulation. MINUORA never retrieves Forage content — the URL is a reference only; the simulation itself stays on the Forage website.',
         modules: [
           {
             localId: 'forage-tasks',
@@ -180,14 +180,14 @@ export function ForageSimulationWizard() {
     <div className="card solid-surface forage-wizard" aria-label="Add a Forage Simulation">
       <h2>Add a Forage Simulation</h2>
       <p className="muted">
-        LearnFlow manages your time and task progress for external job
-        simulations. The simulation itself stays on Forage — LearnFlow never
+        MINUORA manages your time and task progress for external job
+        simulations. The simulation itself stays on Forage — MINUORA never
         retrieves, parses or stores Forage content. You enter everything
         manually.
       </p>
       <p className="muted">
         Step {step + 1} of 4 ·{' '}
-        {['Simulation details', 'My tasks', 'Review', 'Add to ILMUtime'][step]}
+        {['Simulation details', 'My tasks', 'Review', 'Add to Study Plan'][step]}
       </p>
 
       {saveError && (
@@ -344,7 +344,7 @@ export function ForageSimulationWizard() {
 
       {step === 3 && (
         <div className="wizard-fields">
-          <h3>Add to ILMUtime</h3>
+          <h3>Add to Study Plan</h3>
           <p className="muted">
             Saving creates a course with your tasks as lessons — they become
             available to the deterministic planner immediately. Completion

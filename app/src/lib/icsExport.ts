@@ -119,9 +119,9 @@ export function localToUtcIso(date: string, time: string, timezone: string): str
 // ---------------------------------------------------------------- event + calendar
 
 export function buildEvent(ev: IcsEventInput): string[] {
-  const uidNamespace = ev.uidNamespace ?? 'learnflow';
-  const uid = `${uidNamespace}-${ev.id}@learnflow.local`;
-  const summary = `LearnFlow | ${ev.courseTitle} | ${ev.taskTitle}`;
+  const uidNamespace = ev.uidNamespace ?? 'minuora';
+  const uid = `${uidNamespace}-${ev.id}@minuora.local`;
+  const summary = `MINUORA | ${ev.courseTitle} | ${ev.taskTitle}`;
   const descriptionParts = [
     `Course: ${ev.courseTitle}`,
     `Lesson: ${ev.taskTitle}`,
@@ -185,7 +185,7 @@ export function buildIcsCalendar(
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//LearnFlow AI//Study Timetable Export 1.0//EN',
+    'PRODID:-//MINUORA//Study Timetable Export 1.0//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     ...events.flatMap(buildEvent),
@@ -196,7 +196,7 @@ export function buildIcsCalendar(
 }
 
 export function icsFilename(date: string): string {
-  return `LearnFlow-Timetable-${date}.ics`;
+  return `MINUORA-Timetable-${date}.ics`;
 }
 
 /** The MIME type for .ics downloads. */

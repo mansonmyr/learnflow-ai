@@ -33,6 +33,9 @@ describe('readFirebaseConfig', () => {
     vi.stubEnv('VITE_FIREBASE_STORAGE_BUCKET', 'test.firebasestorage.app');
     vi.stubEnv('VITE_FIREBASE_MESSAGING_SENDER_ID', '123');
     vi.stubEnv('VITE_FIREBASE_APP_ID', '1:123:web:abc');
+    // The real .env now carries a production App Check key; the test env
+    // must not inherit it, or this assertion describes the wrong scenario.
+    vi.stubEnv('VITE_APPCHECK_SITE_KEY', '');
 
     const config = readFirebaseConfig();
     expect(config.projectId).toBe('test-project');

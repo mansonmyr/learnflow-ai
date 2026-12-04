@@ -74,11 +74,11 @@ function stripTrackingParams(url: URL): string {
 }
 
 function restrictedMessage(domain: string): string {
-  return `${domain} prohibits automated access in its terms of use. LearnFlow will not retrieve this page. You can save the link as a personal reference and enter the course details manually, paste text you are authorised to process, or import a document you have the rights to use.`;
+  return `${domain} prohibits automated access in its terms of use. MINUORA will not retrieve this page. You can save the link as a personal reference and enter the course details manually, paste text you are authorised to process, or import a document you have the rights to use.`;
 }
 
 const UNKNOWN_DOMAIN_MESSAGE =
-  'LearnFlow does not automatically retrieve course pages in this version. You can save the link as a personal reference and enter the course details manually, paste text you are authorised to process, or import a document you have the rights to use.';
+  'MINUORA does not automatically retrieve course pages in this version. You can save the link as a personal reference and enter the course details manually, paste text you are authorised to process, or import a document you have the rights to use.';
 
 /**
  * Check a submitted course URL against the local provider policy.

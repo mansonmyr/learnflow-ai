@@ -87,15 +87,18 @@ export default function SignInPage() {
   return (
     <div className="signin-page">
       <div className="signin-card">
-        <div className="signin-brand">
-          <img src="/favicon.svg" alt="" width="48" height="48" />
-          <h1>LearnFlow AI</h1>
-          <p className="signin-tagline">
-            Turn your course into a study plan you can actually keep.
-          </p>
+        <div className="signin-hero">
+          <img src="/favicon.svg" alt="" width={64} height={64} className="signin-hero-logo" />
+          <p className="signin-hero-eyebrow">MINUORA</p>
+          <p className="signin-hero-kicker">YOUR PERSONAL LEARNING WORKSPACE</p>
+          <h1 className="signin-hero-headline">Make room for what you want to learn.</h1>
+          <p className="signin-hero-sub">Your courses. Your available time. Your progress.</p>
+          <hr className="signin-hero-rule" />
+          <p className="signin-hero-foot">Turn online courses into a realistic learning schedule.</p>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate>
+        <div className="signin-form-col">
+          <form onSubmit={handleSubmit} noValidate>
           {mode === 'register' && (
             <div className="field">
               <label htmlFor="displayName">Name (optional)</label>
@@ -146,38 +149,39 @@ export default function SignInPage() {
           <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
             {mode === 'register' ? 'Create account' : 'Sign in'}
           </button>
-        </form>
+          </form>
 
-        <div className="signin-divider">
-          <span>or</span>
+          <div className="signin-divider">
+            <span>or</span>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            onClick={handleGoogle}
+            disabled={busy}
+          >
+            Continue with Google
+          </button>
+
+          <p className="signin-switch">
+            {mode === 'signin' ? (
+              <>
+                New to MINUORA?{' '}
+                <button type="button" className="link" onClick={() => switchMode('register')}>
+                  Create an account
+                </button>
+              </>
+            ) : (
+              <>
+                Already have an account?{' '}
+                <button type="button" className="link" onClick={() => switchMode('signin')}>
+                  Sign in
+                </button>
+              </>
+            )}
+          </p>
         </div>
-
-        <button
-          type="button"
-          className="btn btn-secondary btn-block"
-          onClick={handleGoogle}
-          disabled={busy}
-        >
-          Continue with Google
-        </button>
-
-        <p className="signin-switch">
-          {mode === 'signin' ? (
-            <>
-              New to LearnFlow?{' '}
-              <button type="button" className="link" onClick={() => switchMode('register')}>
-                Create an account
-              </button>
-            </>
-          ) : (
-            <>
-              Already have an account?{' '}
-              <button type="button" className="link" onClick={() => switchMode('signin')}>
-                Sign in
-              </button>
-            </>
-          )}
-        </p>
       </div>
     </div>
   );

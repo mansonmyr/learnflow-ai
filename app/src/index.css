@@ -1,4 +1,4 @@
-/* LearnFlow AI — Pearl White base palette + layout.
+/* MINUORA — Pearl White base palette + layout.
    Glass materials live in styles/glass.css; this file sets colour
    tokens, typography and the responsive page architecture. */
 
@@ -286,6 +286,24 @@ a { color: var(--primary); }
 
 .page-header {
   margin-bottom: 1.25rem;
+  /* Emails as the firstName fallback are one unbroken token — never overflow. */
+  overflow-wrap: anywhere;
+}
+
+/* Header with right-aligned actions (GitHub button etc.); the base
+   .page-header is a plain block, so layout lives on the variant. */
+.page-header.page-header-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.dashboard-github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
 }
 
 .page-header p {
@@ -468,6 +486,88 @@ html[data-theme="light"] .card-muted { background: rgba(240, 243, 248, 0.55); }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 2rem;
+}
+
+/* MINUORA split sign-in: brand hero left, auth form right. */
+.signin-card:has(.signin-hero) {
+  max-width: 56rem;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 2rem;
+  padding: 0;
+  overflow: hidden;
+}
+
+.signin-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 2.5rem 2rem;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.signin-hero-logo { margin-bottom: 1.25rem; }
+
+.signin-hero-eyebrow {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.signin-hero-kicker {
+  margin: 0.4rem 0 1.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+}
+
+.signin-hero-headline {
+  margin: 0;
+  font-size: 1.45rem;
+  line-height: 1.3;
+}
+
+.signin-hero-sub {
+  margin: 0.6rem 0 0;
+  color: var(--text-muted);
+}
+
+.signin-hero-rule {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.8rem 0 1.2rem;
+}
+
+.signin-hero-foot {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.signin-form-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 2.5rem 2rem;
+}
+
+@media (max-width: 720px) {
+  .signin-card:has(.signin-hero) {
+    grid-template-columns: 1fr;
+    max-width: 26rem;
+  }
+  .signin-hero {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 1.8rem 1.5rem 1.4rem;
+  }
+  .signin-form-col { padding: 1.5rem; }
 }
 
 .signin-brand {
@@ -1539,9 +1639,9 @@ html[data-theme="light"] .btn-secondary {
   .draft-review-nav-btn { white-space: nowrap; width: auto; }
 }
 
-/* ---------- ILMUtime streaks (Stage 4) ---------- */
+/* ---------- Study Plan streaks (Stage 4) ---------- */
 
-.ilmutime-tagline {
+.studyplan-tagline {
   font-size: 1rem;
   color: var(--primary);
   font-weight: 600;
@@ -1579,14 +1679,6 @@ html[data-theme="light"] .btn-secondary {
 
 @media (max-width: 640px) {
   .streak-week { grid-template-columns: repeat(4, 1fr); }
-}
-
-/* ---------- Needs-Duration compact scrollable panel (Phase 5B A2) ---------- */
-
-.needs-estimate-scroll {
-  max-height: 320px;
-  overflow-y: auto;
-  padding-right: 4px;
 }
 
 .intake-subgroup { margin-top: 0.75rem; }
@@ -1633,8 +1725,7 @@ html[data-theme="light"] .btn-secondary {
 
 .focus-sound-grid {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
   gap: 0.5rem;
   padding-bottom: 0.4rem;
 }

@@ -111,7 +111,7 @@ export default function CourseDetailPage() {
           </p>
         </div>
         <div className="intake-actions">
-          <Link to="/planner" className="btn btn-primary">Plan in Study Planner</Link>
+          <Link to="/planner" className="btn btn-primary">Plan in Study Plan</Link>
           <Link to={`/courses/${courseId}/edit`} className="btn btn-secondary">Edit course</Link>
         </div>
       </header>
@@ -172,7 +172,7 @@ export default function CourseDetailPage() {
             </>
           )}
           {course.sourceLicense && <> · Licence: {course.sourceLicense}</>}
-          {!course.githubMetadata && ' (saved as a reference — LearnFlow did not retrieve this page)'}
+          {!course.githubMetadata && ' (saved as a reference — MINUORA did not retrieve this page)'}
         </p>
       )}
       {course.sourceAttribution && (

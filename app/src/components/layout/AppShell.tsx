@@ -8,7 +8,7 @@ import { FocusProvider } from '../../focus/FocusProvider';
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: '◧', end: true },
   { to: '/courses', label: 'My Courses', icon: '▦', end: false },
-  { to: '/planner', label: 'ILMUtime', icon: '⧗', end: false },
+  { to: '/planner', label: 'Study Plan', icon: '⧗', end: false },
   { to: '/focus', label: 'Focus Mode', icon: '◷', end: false },
   { to: '/settings', label: 'Settings', icon: '⚙', end: false },
 ];
@@ -31,9 +31,9 @@ export function AppShell() {
 
         {/* Desktop: floating glass sidebar. iPad: collapses into bottom glass bar. */}
         <nav className="glass-navigation app-sidebar" aria-label="Main navigation">
-          <NavLink to="/" className="app-logo" aria-label="LearnFlow AI home">
+          <NavLink to="/" className="app-logo" aria-label="MINUORA home">
             <img src="/favicon.svg" alt="" width="34" height="34" />
-            <span className="app-logo-text">LearnFlow</span>
+            <span className="app-logo-text">MINUORA</span>
           </NavLink>
 
           <div className="app-sidebar-links">

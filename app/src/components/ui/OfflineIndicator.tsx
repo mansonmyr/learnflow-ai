@@ -24,7 +24,7 @@ export function OfflineIndicator() {
   if (online) return null;
   return (
     <div className="offline-banner" role="status" aria-live="polite">
-      You're offline — LearnFlow keeps your current screen, and pending
+      You're offline — MINUORA keeps your current screen, and pending
       changes stay on this device until the connection returns.
     </div>
   );

@@ -440,8 +440,8 @@ export default function PlannerPage() {
     <section className="page">
       <header className="page-header page-header-actions">
         <div>
-          <h1>ILMUtime</h1>
-          <p className="ilmutime-tagline">Your time for knowledge.</p>
+          <h1>Study Plan</h1>
+          <p className="studyplan-tagline">Make room for learning.</p>
           <p className="muted">
             Deterministic weekly &amp; daily schedule ({prefs.timezone} · {remainingStudyMinutes} min remaining).
           </p>
@@ -685,7 +685,6 @@ export default function PlannerPage() {
 
             <div className="card">
               <h2>Needs Duration Estimate ({tasksMissingEstimate.length})</h2>
-              <div className="needs-estimate-scroll">
               {tasksMissingEstimate.length === 0 ? (
                 <p className="muted">All active tasks have duration estimates.</p>
               ) : (
@@ -720,7 +719,6 @@ export default function PlannerPage() {
                   ))}
                 </ul>
               )}
-              </div>
             </div>
 
             <div className="card">

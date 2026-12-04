@@ -4,7 +4,7 @@
  *
  * Architecture (layered, truthfully reported):
  *  - Layer A (official APIs): documented in README/audit; none integrated —
- *    Coursera/Udemy partner APIs require approval LearnFlow does not hold.
+ *    Coursera/Udemy partner APIs require approval MINUORA does not hold.
  *  - Layer B/C (public page retrieval + structured metadata): implemented
  *    client-side here. A browser fetch can only succeed when the target site
  *    sends CORS-permissive responses; when CORS, auth or a bot wall blocks
@@ -291,7 +291,7 @@ export async function readCoursePage(
     return {
       ok: false,
       status: 'retrieval_prohibited',
-      message: `${providerLabel} prohibits automated page retrieval in its terms of use, so LearnFlow does not fetch this page. Open the course page, then paste your own notes or an authorised outline — or enter the details manually.`,
+      message: `${providerLabel} prohibits automated page retrieval in its terms of use, so MINUORA does not fetch this page. Open the course page, then paste your own notes or an authorised outline — or enter the details manually.`,
     };
   }
 
@@ -361,7 +361,7 @@ export async function readCoursePage(
       ok: false,
       status: 'temporary_failure',
       message:
-        'LearnFlow could not reach its own page-reading service. Check your connection, or paste the course information instead.',
+        'MINUORA could not reach its own page-reading service. Check your connection, or paste the course information instead.',
     };
   }
 

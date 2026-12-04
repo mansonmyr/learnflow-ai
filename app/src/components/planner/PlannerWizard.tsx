@@ -181,7 +181,7 @@ export function PlannerWizard({
     <div className="planner-wizard-overlay" role="dialog" aria-modal="true" aria-label="Generate Draft Plan wizard">
       <div className="planner-wizard glass-surface">
         <header className="planner-wizard-header">
-          <h2>ILMUtime · Generate Draft Plan</h2>
+          <h2>Study Plan · Generate Draft Plan</h2>
           <p className="muted">
             Step {step + 1} of {STEPS.length} · {STEPS[step].title}
           </p>
