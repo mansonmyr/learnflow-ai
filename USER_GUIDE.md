@@ -261,22 +261,7 @@ When a focus record cannot be confirmed by Firestore, MINUORA retains it in a lo
 | Focus session does not sync | Reconnect, reopen the app and check whether the record remains pending. Do not assume a pending record is cloud-confirmed. |
 | Calendar does not update after export | Export and import a new .ics file. The existing import is not a live sync. |
 
-## 10. Suggested real-user evaluation
-
-For a useful test, ask a learner who is not the developer to complete the following without being coached through every click:
-
-1. Navigate from Dashboard to My Courses and create a course.
-2. Review and correct its modules/tasks.
-3. Set weekly availability and a timezone in Settings.
-4. Generate and review an ILMUtime draft.
-5. Capture a screenshot of the ILMUtime schedule after saving.
-6. Start and end a Focus Mode session.
-7. Mark a planned block missed and review a recovery proposal.
-8. Complete the one-page feedback survey.
-
-Ask permission before capturing a screenshot or quotation. Hide the learner's email, personal calendar information and confidential course details. The screenshot should demonstrate the ILMUtime schedule, not reveal private account data.
-
-## 11. Known limitations
+## 10. Known limitations
 
 - Some course pages may not expose a complete syllabus, so review the imported outline before saving.
 - A successful live Gemini request in the release environment has not been verified. AI may be unavailable due to setup or quota.
