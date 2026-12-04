@@ -30,7 +30,7 @@
 | Security rules | Default-deny rules deployed to production (redeployed during verification to confirm parity with repo). Emulator rule tests: 6/6 pass. |
 | App Check (development) | Debug token created via `firebase appcheck:debugtokens:create`, registered against the web app, stored in git-ignored `.env`. Sign-in + Firestore verified working with the token active. Production reCAPTCHA Enterprise provider remains separate (site key still pending — no production domain yet). |
 | Automated tests | 10/10 pass (emulator rules + env + auth error mapping). `tsc -b` clean. Production build succeeds. |
-| Probe account cleanup | Earlier probe account and one later stray probe user both deleted via self-deletion API; deletion confirmed by failed re-authentication. One temporary verification user (`phase1-tester-learnflow@test.example`) remains for continued testing (no data attached; will be removed before hackathon submission). |
+| Probe account cleanup | Earlier probe account and one later stray probe user both deleted via self-deletion API; deletion confirmed by failed re-authentication. One temporary verification user (`phase1-tester-minuora@test.example`) remains for continued testing (no data attached; will be removed before hackathon submission). |
 
 **Phase 1 / Stage 2 status: COMPLETE (gate passed).**
 
