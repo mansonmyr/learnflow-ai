@@ -233,18 +233,14 @@ export default function PlannerPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleApproveDraft = async (editedBlocks?: StudyBlock[]) => {
+  const handleApproveDraft = async () => {
     if (!user || !draftPlan || busy) return;
     setBusy(true);
     setError(null);
     try {
-      // Learner-edited blocks (from the DraftPlanReview calendar editor)
-      // replace the engine's proposed list; protected blocks remain
-      // preserved by applyApprovedPlan itself.
-      const blocksToSave =
-        editedBlocks && editedBlocks.length > 0
-          ? editedBlocks.filter((b) => b.status === 'planned' && !b.isLocked)
-          : draftPlan.proposedBlocks;
+      // The preview approves the engine's proposed sessions as generated.
+      // Protected existing blocks remain preserved by applyApprovedPlan.
+      const blocksToSave = draftPlan.proposedBlocks;
       await applyApprovedPlan(user.uid, blocks, blocksToSave);
       setDraftPlan(null);
       setNotice(`Schedule approved: ${blocksToSave.length} study blocks saved.`);
@@ -507,16 +503,14 @@ export default function PlannerPage() {
         </div>
       )}
 
-      {/* Draft Plan Review — interactive 4-panel editor */}
+      {/* One-screen preview before the generated timetable is saved */}
       {draftPlan && (
         <DraftPlanReview
           output={draftPlan}
           preferences={prefs}
-          weeklyWindows={weeklyWindows}
-          exceptions={exceptions}
           busy={busy}
           onReject={() => setDraftPlan(null)}
-          onApprove={(editedBlocks) => { void handleApproveDraft(editedBlocks); }}
+          onApprove={() => { void handleApproveDraft(); }}
         />
       )}
 

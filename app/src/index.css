@@ -1877,48 +1877,37 @@ html[data-theme="dark"] .focus-page .focus-presets {
   .focus-grid-radio { width: 100%; max-width: 900px; margin-inline: auto; grid-template-columns: minmax(320px, 0.85fr) minmax(420px, 1.15fr); }
 }
 
-/* ---------- Draft Plan Review (Stage 3) ---------- */
+/* ---------- Single-screen generated timetable preview ---------- */
 
 .draft-review {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 1rem;
+  margin-block: 1rem;
+  padding: 1rem 1.2rem;
+}
+
+.draft-preview-header h2 { margin: 0; }
+.draft-preview-header p { margin: 0.25rem 0 0; }
+
+.draft-preview-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 1.2rem;
+  list-style: none;
+  margin: 0.9rem 0;
+  padding: 0.75rem 0.9rem;
   border: 1px solid var(--border);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.7);
-  padding: 1rem;
+  border-radius: 12px;
+  background: var(--surface-muted);
 }
 
-.draft-review-nav ol { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.3rem; }
-
-.draft-review-nav-btn {
-  width: 100%;
-  text-align: left;
-  padding: 0.55rem 0.8rem;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-}
-
-.draft-review-nav-btn:hover { background: rgba(255, 255, 255, 0.7); }
-.draft-review-nav-current { background: var(--primary); color: var(--primary-contrast); font-weight: 600; }
-
-.draft-review-progress { display: flex; gap: 0.35rem; margin-top: 0.8rem; }
-
-.draft-review-workspace { min-width: 0; }
-
-.draft-day h3 { margin: 0.8rem 0 0.4rem; }
-
-.draft-dragging { opacity: 0.5; }
-
-.draft-agenda { margin-top: 0.8rem; }
+.draft-preview-summary li { white-space: nowrap; }
+.draft-preview-summary strong { margin-right: 0.2rem; }
+.draft-preview-sessions { max-height: min(52vh, 560px); overflow: auto; }
+.draft-preview-sessions .task-view-list li { align-items: flex-start; }
+.draft-preview-note { margin: 0.7rem 0 0; }
 
 @media (max-width: 768px) {
-  .draft-review { grid-template-columns: 1fr; }
-  .draft-review-nav ol { flex-direction: row; overflow-x: auto; }
-  .draft-review-nav-btn { white-space: nowrap; width: auto; }
+  .draft-review { padding: 0.9rem; }
+  .draft-preview-summary { gap: 0.45rem 0.8rem; }
 }
 
 /* ---------- Study Plan streaks (Stage 4) ---------- */
