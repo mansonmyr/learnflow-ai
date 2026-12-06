@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useAuth } from '../auth/AuthContext';
+import { applyTheme, getStoredTheme, type ThemeChoice } from '../theme/themeController';
 import { DashboardClock } from '../components/dashboard/DashboardClock';
 import { EmptyState } from '../components/ui/EmptyState';
 import { computeInAppReminders, type InAppReminder, type PlannerTask, type StudyBlock } from '../domain/studyPlanner';
@@ -29,6 +30,7 @@ function dayContext(timezone: string): string {
 export default function DashboardPage() {
   const { user } = useAuth();
   const firstName = (user?.displayName || user?.email || 'there').split(' ')[0];
+  const [theme, setTheme] = useState<ThemeChoice>(() => getStoredTheme());
 
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -164,6 +166,11 @@ export default function DashboardPage() {
 
   const weekMax = Math.max(1, ...weekDays.map((d) => Math.max(d.plannedMin, d.doneMin)));
   const nextTask = tasks.find((t) => t.id === nextBlock?.taskId) ?? null;
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    applyTheme(nextTheme);
+    setTheme(nextTheme);
+  };
 
   return (
     <section className="page">
@@ -173,6 +180,20 @@ export default function DashboardPage() {
           <p className="muted" style={{ margin: 0 }}>{dayContext(timezone)} · {timezone}</p>
         </div>
         <div className="wizard-inline-actions">
+          <button
+            type="button"
+            className="btn btn-secondary dashboard-theme-toggle"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            aria-pressed={theme === 'dark'}
+          >
+            {theme === 'dark' ? (
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" /></svg>
+            )}
+          </button>
           <a
             className="btn btn-secondary dashboard-github-btn"
             href="https://github.com/mansonmyr/learnflow-ai"

@@ -50,6 +50,7 @@ import {
   type StoredFocusSession,
 } from '../services/plannerRepository';
 import { startSoundscape, type SoundscapeHandle } from '../lib/soundscapes';
+import { countRadioPlay, type RadioStation } from '../lib/radioDirectory';
 import type { PlannerTask } from '../domain/studyPlanner';
 
 interface FocusContextValue {
@@ -79,6 +80,10 @@ interface FocusContextValue {
   muted: boolean;
   toggleMuted: () => void;
   toggleSound: () => Promise<void>;
+  radioOn: boolean;
+  radioStation: RadioStation | null;
+  playRadioStation: (station: RadioStation) => Promise<void>;
+  stopAudio: () => void;
   // Auto-stop
   autoStop: { h: string; m: string; s: string };
   setAutoStopField: (field: 'h' | 'm' | 's', value: string) => void;
@@ -119,6 +124,8 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const [soundOn, setSoundOn] = useState(false);
+  const [radioOn, setRadioOn] = useState(false);
+  const [radioStation, setRadioStation] = useState<RadioStation | null>(null);
   const [soundscapeId, setSoundscapeId] = useState('rain');
   const [volume, setVolume] = useState(0.35);
   const [muted, setMuted] = useState(false);
@@ -127,6 +134,9 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const [autoStopRemainingMs, setAutoStopRemainingMs] = useState<number | null>(null);
   const autoStopDeadlineRef = useRef<number | null>(null);
   const audioRef = useRef<SoundscapeHandle | null>(null);
+  const radioAudioRef = useRef<HTMLAudioElement | null>(null);
+  const radioAttemptRef = useRef(0);
+  const audioActiveRef = useRef(false);
 
   const stateRef = useRef<PomodoroState | null>(null);
   stateRef.current = state;
@@ -229,14 +239,24 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const stopAudio = useCallback(() => {
+    radioAttemptRef.current += 1;
     const handle = audioRef.current;
     audioRef.current = null;
+    const radio = radioAudioRef.current;
+    radioAudioRef.current = null;
+    audioActiveRef.current = false;
     setSoundOn(false);
+    setRadioOn(false);
     if (autoStopTimerRef.current) {
       clearTimeout(autoStopTimerRef.current);
       autoStopTimerRef.current = null;
     }
     if (handle) void handle.stop();
+    if (radio) {
+      radio.pause();
+      radio.removeAttribute('src');
+      radio.load();
+    }
   }, []);
 
   /** (Re)schedule the auto-stop countdown from the current h/m/s inputs. */
@@ -246,7 +266,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       autoStopTimerRef.current = null;
     }
     const totalMs = autoStopTotalMsRef.current();
-    if (totalMs <= 0 || !soundOn) {
+    if (totalMs <= 0 || !audioActiveRef.current) {
       autoStopDeadlineRef.current = null;
       setAutoStopRemainingMs(null);
       return;
@@ -259,7 +279,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       setAutoStopRemainingMs(null);
       setCompletionNotice('Background sound auto-stopped — countdown reached zero.');
     }, totalMs);
-  }, [soundOn, stopAudio]);
+  }, [stopAudio]);
 
   const autoStopTotalMsRef = useRef<() => number>(() => 0);
   autoStopTotalMsRef.current = () =>
@@ -268,9 +288,9 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     (Number(autoStop.s) || 0) * 1000;
 
   const startAutoStop = useCallback(() => {
-    if (!soundOn) return;
+    if (!audioActiveRef.current) return;
     scheduleAutoStop();
-  }, [soundOn, scheduleAutoStop]);
+  }, [scheduleAutoStop]);
 
   const cancelAutoStop = useCallback(() => {
     if (autoStopTimerRef.current) {
@@ -287,8 +307,11 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     return () => {
       const handle = audioRef.current;
       audioRef.current = null;
+      const radio = radioAudioRef.current;
+      radioAudioRef.current = null;
       if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
       if (handle) void handle.stop();
+      if (radio) radio.pause();
       if (user) persistState(stateRef.current, user.uid);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -412,8 +435,10 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
+      stopAudio();
       const handle = startSoundscape(soundscapeId, muted ? 0 : volume);
       audioRef.current = handle;
+      audioActiveRef.current = true;
       setSoundOn(true);
       const totalMs = autoStopTotalMsRef.current();
       if (totalMs > 0) {
@@ -432,8 +457,53 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     }
   }, [muted, soundscapeId, soundOn, stopAudio, volume]);
 
+  const playRadioStation = useCallback(async (station: RadioStation) => {
+    stopAudio();
+    const attempt = radioAttemptRef.current;
+    const streamUrl = station.url_resolved || station.url;
+    if (!streamUrl) {
+      setError('This station does not have a playable stream URL.');
+      return;
+    }
+    const audio = new Audio(streamUrl);
+    audio.preload = 'none';
+    audio.volume = muted ? 0 : volume;
+    radioAudioRef.current = audio;
+    setRadioStation(station);
+    audio.onerror = () => {
+      if (radioAudioRef.current !== audio) return;
+      audioActiveRef.current = false;
+      setRadioOn(false);
+      radioAudioRef.current = null;
+      if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+      autoStopDeadlineRef.current = null;
+      setAutoStopRemainingMs(null);
+      setError(`${station.name} could not be played. The station may be offline or use an unsupported stream.`);
+    };
+    audio.onended = () => {
+      if (radioAudioRef.current === audio) stopAudio();
+    };
+    try {
+      await audio.play();
+      if (radioAttemptRef.current !== attempt || radioAudioRef.current !== audio) return;
+      audioActiveRef.current = true;
+      setRadioOn(true);
+      setError(null);
+      void countRadioPlay(station.stationuuid).catch(() => undefined);
+      const totalMs = autoStopTotalMsRef.current();
+      if (totalMs > 0) scheduleAutoStop();
+    } catch {
+      if (radioAttemptRef.current === attempt && radioAudioRef.current === audio) {
+        setError(`Could not start ${station.name}. Check the stream and try again.`);
+        stopAudio();
+      }
+    }
+  }, [muted, volume, stopAudio, scheduleAutoStop]);
+
   useEffect(() => {
     audioRef.current?.setVolume(muted ? 0 : volume);
+    if (radioAudioRef.current) radioAudioRef.current.volume = muted ? 0 : volume;
   }, [volume, muted]);
 
   useEffect(() => {
@@ -446,7 +516,9 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       try {
         const handle = startSoundscape(soundscapeId, muted ? 0 : volume);
         audioRef.current = handle;
+        audioActiveRef.current = true;
       } catch {
+        audioActiveRef.current = false;
         setSoundOn(false);
         setError('Audio could not start in this browser.');
       }
@@ -476,6 +548,10 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     completionNotice,
     dismissCompletionNotice: () => setCompletionNotice(null),
     soundOn,
+    radioOn,
+    radioStation,
+    playRadioStation,
+    stopAudio,
     soundscapeId,
     setSoundscapeId,
     volume,
@@ -494,7 +570,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     error,
     setError,
     deleteSession: handleDeleteSession,
-  }), [state, preset, customFocusMin, customBreakMin, focusMinutes, breakMinutes, longBreakMin, startFocus, pauseResume, endSession, skipBreak, completionNotice, soundOn, soundscapeId, volume, muted, toggleSound, autoStop, autoStopRemainingMs, startAutoStop, cancelAutoStop, sessions, outbox, syncNotice, error, handleDeleteSession, setAutoStopField]);
+  }), [state, preset, customFocusMin, customBreakMin, focusMinutes, breakMinutes, longBreakMin, startFocus, pauseResume, endSession, skipBreak, completionNotice, soundOn, radioOn, radioStation, playRadioStation, stopAudio, soundscapeId, volume, muted, toggleSound, autoStop, autoStopRemainingMs, startAutoStop, cancelAutoStop, sessions, outbox, syncNotice, error, handleDeleteSession, setAutoStopField]);
 
   return <FocusContext.Provider value={value}>{children}</FocusContext.Provider>;
 }

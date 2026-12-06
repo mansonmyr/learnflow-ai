@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useAuth } from '../auth/AuthContext';
@@ -868,7 +868,7 @@ function StudyBlockRow({
             {formatLocalTime(blk.startAt, blk.timezone)} – {formatLocalTime(blk.endAt, blk.timezone)}
           </strong>{' '}
           · <Link to={`/courses/${blk.courseId}`}>{blk.title}</Link>{' '}
-          <span className="chip">{blk.status}</span>
+          <span className="muted block-duration">{blk.plannedMinutes} min</span>
           {blk.isLocked && <span className="chip">Locked</span>}
         </div>
         {isEditing && (
@@ -908,19 +908,48 @@ function StudyBlockRow({
         )}
       </div>
       <div className="wizard-inline-actions" style={{ flexWrap: 'wrap' }}>
-        <span className="muted">{blk.plannedMinutes} min</span>
+        <span className="chip">{blk.status}</span>
         {blk.status === 'planned' && (
           <>
-            <button type="button" className="btn btn-ghost" onClick={onStartComplete}>Complete</button>
-            <button type="button" className="btn btn-ghost" onClick={onMarkMissed}>Missed</button>
-            <button type="button" className="btn btn-ghost" onClick={onStartMove}>Move/Resize</button>
-            <button type="button" className="btn btn-ghost" onClick={onToggleLock}>
-              {blk.isLocked ? 'Unlock' : 'Lock'}
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>
+            <PlannerActionIcon label="Complete" message="Mark this study session complete" onClick={onStartComplete}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+            </PlannerActionIcon>
+            <PlannerActionIcon label="Missed" message="Record that you missed this study session" onClick={onMarkMissed}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+            </PlannerActionIcon>
+            <PlannerActionIcon label="Move or resize" message="Change this session’s date, time, or duration" onClick={onStartMove}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16m0-16-3 3m3-3 3 3m-3 14-3-3m3 3 3-3M4 12l3-3m-3 3 3 3m14-3-3-3m3 3-3 3" /></svg>
+            </PlannerActionIcon>
+            <PlannerActionIcon label={blk.isLocked ? 'Unlock' : 'Lock'} message={blk.isLocked ? 'Unlock this study session for editing' : 'Keep this study session fixed when plans are regenerated'} onClick={onToggleLock}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+            </PlannerActionIcon>
+            <PlannerActionIcon label="Cancel" message="Cancel this scheduled study session" onClick={onCancel}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </PlannerActionIcon>
           </>
         )}
       </div>
     </li>
+  );
+}
+
+function PlannerActionIcon({
+  label,
+  message,
+  onClick,
+  children,
+}: {
+  label: string;
+  message: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <span className="planner-action-tooltip">
+      <button type="button" className="planner-action-icon" aria-label={label} onClick={onClick}>
+        {children}
+      </button>
+      <span className="planner-action-tooltip-message" role="tooltip">{message}</span>
+    </span>
   );
 }

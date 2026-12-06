@@ -403,7 +403,23 @@ html[data-theme="dark"] {
 
 html[data-theme="dark"] .app-ambient {
   background:
-    radial-gradient(52rem 34rem at 10% 0%, rgba(70, 100, 180, 0.18), transparent 62%),
-    radial-gradient(44rem 30rem at 96% 14%, rgba(110, 90, 200, 0.14), transparent 58%),
-    linear-gradient(180deg, #171a21 0%, #12141a 100%);
+    radial-gradient(46rem 30rem at 8% 0%, rgba(124, 157, 130, 0.075), transparent 64%),
+    radial-gradient(42rem 28rem at 96% 8%, rgba(241, 154, 121, 0.055), transparent 62%),
+    linear-gradient(180deg, #202226 0%, #1b1d20 100%);
+}
+
+/* Keep explicit dark mode legible when the OS requests reduced transparency,
+   regardless of the OS color scheme. */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="dark"] .glass-container,
+  html[data-theme="dark"] .glass-inner,
+  html[data-theme="dark"] .glass-navigation,
+  html[data-theme="dark"] .glass-toolbar,
+  html[data-theme="dark"] .glass-stepper,
+  html[data-theme="dark"] .glass-controls,
+  html[data-theme="dark"] .glass-popover,
+  html[data-theme="dark"] .glass-modal {
+    background: rgba(38, 41, 45, 0.98) !important;
+    border-color: rgba(210, 211, 202, 0.18);
+  }
 }
