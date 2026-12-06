@@ -1792,6 +1792,67 @@ html[data-theme="light"] .btn-secondary {
   .day-block { font-size: 0.68rem; padding: 3px 6px; }
 }
 
+/* ---------- Daily View: Dark Mode styling ---------- */
+
+html[data-theme="dark"] .day-timeline-scroll {
+  background: #202226;
+  border-color: rgba(210, 211, 202, 0.18);
+}
+
+html[data-theme="dark"] .day-timeline-canvas {
+  background: #202226;
+}
+
+html[data-theme="dark"] .day-timeline-line {
+  border-top-color: rgba(226, 224, 218, 0.12);
+}
+
+html[data-theme="dark"] .day-timeline-hour {
+  color: #b2b2ad;
+}
+
+/* Planned study blocks: retain course-specific colours,
+   but use darker backgrounds with readable ivory text. */
+html[data-theme="dark"] .day-block {
+  color: #f7f4ec;
+  background: hsla(var(--course-hue, 210), 38%, 29%, 0.96);
+  border-color: hsla(var(--course-hue, 210), 42%, 58%, 0.55);
+}
+
+html[data-theme="dark"] .day-block-time {
+  color: #d5d2ca;
+}
+
+html[data-theme="dark"] .day-block-status {
+  color: #e2e0da;
+}
+
+/* Completed sessions */
+html[data-theme="dark"] .day-block.day-block-completed {
+  background: #294b37;
+  border-color: #648e70;
+  color: #f7f4ec;
+}
+
+/* Missed sessions */
+html[data-theme="dark"] .day-block.day-block-missed {
+  background: #542d30;
+  border-color: #bc7774;
+  color: #f7f4ec;
+  border-style: dashed;
+}
+
+/* Locked sessions */
+html[data-theme="dark"] .day-block.day-block-locked {
+  border-width: 2px;
+  border-color: #ff805c;
+}
+
+/* Hover interaction */
+html[data-theme="dark"] .day-block:hover {
+  filter: brightness(1.12);
+}
+
 /* ---------- Focus Mode (Stage D) ---------- */
 
 .focus-grid {
