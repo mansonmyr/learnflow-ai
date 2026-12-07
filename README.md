@@ -6,6 +6,10 @@ MINUORA is a personal learning workspace for independent online learners and wor
 
 **Product line:** Turn your course into a study plan you can actually keep.
 
+Update Log: |2026-12-06| Radio companion in Background Sound & Dark Mode Layout 
+
+<img width="1920" height="1080" alt="product banner" src="https://github.com/user-attachments/assets/889cea43-602f-4434-8605-095e39cae805" />
+
 ## 1. Aim and rationale
 
 Self-directed learners often receive course information in several formats: a course page, a PDF syllabus, screenshots, a module list, or notes they have collected themselves. Before studying, they must identify the lessons, estimate the time required, decide when to work, and keep track of what has been completed. These tasks are usually spread across a learning platform, a calendar, a timer and a personal task list.
