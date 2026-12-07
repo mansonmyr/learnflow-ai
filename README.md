@@ -4,9 +4,9 @@
 
 MINUORA is a personal learning workspace for independent online learners and working adults. It helps turn course information into an editable workload, fit that workload around a learner's actual availability, track focused study time, and revise a plan after a missed session.
 
-Product line:** Turn your course into a study plan you can actually keep.
+Product line: Turn your course into a study plan you can actually keep.
 
-**Update Log: | 2026-12-06 | Radio companion in Background Sound & Dark Mode Layout |
+**Update Log: | 2026-12-06 | Radio companion in Background Sound & Dark Mode Layout |**
 
 <img width="1920" height="1080" alt="product banner" src="https://github.com/user-attachments/assets/889cea43-602f-4434-8605-095e39cae805" />
 
